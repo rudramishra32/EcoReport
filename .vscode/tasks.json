@@ -1,0 +1,31 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "EcoReport: Install all dependencies",
+      "type": "shell",
+      "command": "npm run install:all",
+      "problemMatcher": []
+    },
+    {
+      "label": "EcoReport: Start frontend (preview mode)",
+      "type": "shell",
+      "command": "npm run dev",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "EcoReport: Start backend",
+      "type": "shell",
+      "command": "npm --prefix backend run dev",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "EcoReport: Production build",
+      "type": "shell",
+      "command": "npm run build",
+      "problemMatcher": "$tsc"
+    }
+  ]
+}
