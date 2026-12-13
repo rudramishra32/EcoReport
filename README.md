@@ -1,6 +1,45 @@
 # EcoReport
 
-EcoReport is a React + TypeScript (Vite) frontend with an optional Node.js/Express + PostgreSQL API.
+EcoReport is a full-stack environmental issue reporting and monitoring application. It lets citizens report local ecological problems — such as air pollution, water pollution, sewage overflow, plastic pollution, tree felling, and waste dumping — directly on an interactive map, track their status, and view aggregated statistics by region. The project pairs a React + TypeScript (Vite) frontend with an optional Node.js/Express + PostgreSQL API for persistent accounts, reports, and sessions.
+
+## About This Project
+
+### What it does
+- **Map-based issue reporting** — Users can pinpoint environmental incidents on a Leaflet map, attach photos, select an issue category, and submit a report with a description.
+- **Real-time dashboard** — Displays issue counts, severity distribution, and scope statistics using Recharts charts, filtered by Indian states and districts.
+- **User authentication** — Optional backend enables signup/login, session management, and role-based access (regular users and moderators).
+- **Report tracking** — Submitted reports are stored with status (submitted, under review, resolved, rejected) and can be updated by moderators.
+- **Sample data mode** — The frontend runs in preview mode with mock data, so you can explore the UI without setting up PostgreSQL.
+
+### Occasion / Purpose
+EcoReport was built as a civic-tech demonstration project to show how modern web technologies can be used for community-driven environmental monitoring. It addresses the need for a simple, accessible platform where citizens can document local ecological problems and where authorities or moderators can review and act on those reports. The Indian states/districts GeoJSON data reflects a focus on localized, region-aware reporting.
+
+### What was learned / Key technologies
+| Area | Technology | Purpose |
+|------|-----------|---------|
+| Frontend framework | React 19 + TypeScript | Type-safe, component-based UI |
+| Build tool | Vite | Fast development server and production builds |
+| Styling | Tailwind CSS | Utility-first CSS for rapid UI development |
+| Maps | Leaflet + React-Leaflet | Interactive map with markers, layers, and popups |
+| Charts | Recharts | Data visualization for issue statistics |
+| Animations | Framer Motion | Smooth UI transitions and motion |
+| Backend | Node.js + Express | REST API for reports, auth, and sessions |
+| Database | PostgreSQL | Persistent storage for users, reports, and status history |
+| Authentication | express-session + bcryptjs | Secure session-based login with hashed passwords |
+| Deployment | GitHub Actions + Render | CI/CD and cloud hosting configuration |
+| Type safety | TypeScript | Shared types between frontend and backend |
+
+### Core concepts implemented
+- Full-stack TypeScript with shared type definitions
+- REST API design with Express (health check, auth routes, report CRUD)
+- PostgreSQL schema design (users, reports, status history, sessions)
+- Session-based authentication with HTTP-only cookies
+- Role-based access control (user vs. moderator)
+- File upload handling (photos stored locally, cloud-ready architecture)
+- Interactive mapping with GeoJSON boundaries and issue layers
+- Data visualization with Recharts (pie, bar, and line charts)
+- Environment-based configuration (`.env` for frontend and backend)
+- Container/cloud deployment configs (Render, GitHub Pages)
 
 ## Requirements
 
