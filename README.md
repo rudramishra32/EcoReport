@@ -46,6 +46,93 @@ Check the API at `http://localhost:4000/api/health`. It should report a healthy 
 | `npm run build` | Type-check and build frontend for production |
 | `npm run preview` | Preview the production build |
 
+## Project Structure
+
+```
+EcoReport-main/
+├── .env.example                  # Frontend environment variables template
+├── .github/
+│   └── workflows/
+│       └── deploy-pages.yml      # GitHub Actions for Vite/GitHub Pages deployment
+├── .gitignore                    # Git ignore rules (node_modules, dist, .env, etc.)
+├── index.html                    # Vite entry HTML
+├── next-env.d.ts                 # Next.js type declarations
+├── package.json                  # Frontend dependencies & scripts
+├── package-lock.json
+├── render.yaml                   # Render.com deployment config
+├── setup-windows.bat             # One-click Windows setup script
+├── scripts/
+│   └── dev.mjs                   # Concurrent frontend + backend dev runner
+├── tsconfig.json                 # Root TypeScript config
+├── tsconfig.app.json             # App TypeScript config
+├── vite.config.ts                # Vite + Tailwind CSS config
+├── public/                       # Static assets
+│   ├── apple-icon.png
+│   ├── icon.svg
+│   ├── icon-dark-32x32.png
+│   ├── icon-light-32x32.png
+│   ├── placeholder-logo.png
+│   ├── placeholder-logo.svg
+│   ├── placeholder-user.jpg
+│   ├── placeholder.jpg
+│   ├── placeholder.svg
+│   ├── geo/
+│   │   ├── india-districts.json
+│   │   └── india-states.json
+│   └── issues/
+│       ├── air-pollution.png
+│       ├── plastic-pollution.png
+│       ├── sewage-overflow.png
+│       ├── tree-felling.png
+│       ├── waste-dumping.png
+│       └── water-pollution.png
+├── src/                          # Frontend source
+│   ├── App.tsx                   # Main app component
+│   ├── api.ts                    # API client functions
+│   ├── location.ts               # Location / geocoding helpers
+│   ├── main.tsx                  # Vite React entry point
+│   ├── map.css                   # Map-specific styles
+│   ├── styles.css                # Global styles
+│   ├── types.ts                  # Shared TypeScript types
+│   ├── vite-env.d.ts             # Vite env type declarations
+│   └── data/
+│       └── indian-states.json
+├── components/                   # React components
+│   ├── ui/
+│   │   └── button.tsx            # Reusable button component
+│   └── eco-map/                  # Map & dashboard components
+│       ├── boundary-layers.tsx
+│       ├── eco-dashboard.tsx
+│       ├── issue-layers.tsx
+│       ├── issue-popup.ts
+│       ├── leaflet-setup.ts
+│       ├── map-breadcrumbs.tsx
+│       ├── map-search.tsx
+│       ├── map-view.tsx
+│       ├── scope-stats.tsx
+│       ├── severity-legend.tsx
+│       ├── side-panel.tsx
+│       └── view-controller.tsx
+├── lib/                          # Utilities & mock data
+│   ├── utils.ts
+│   └── issues/
+│       ├── meta.ts
+│       ├── sample-issues.ts
+│       ├── states.ts
+│       └── types.ts
+└── backend/                      # Node.js + Express API
+    ├── .env.example              # Backend environment template
+    ├── package.json              # Backend dependencies & scripts
+    ├── package-lock.json
+    ├── README.md                 # Backend-specific setup & roles
+    ├── db/
+    │   └── schema.sql            # PostgreSQL schema
+    ├── src/
+    │   ├── server.js             # Express API server
+    │   └── init-db.js            # Database initialization script
+    └── uploads/                  # Local photo storage (gitignored)
+```
+
 ## Notes
 
 - The frontend uses Vite, React, TypeScript, Tailwind CSS, Leaflet, and Recharts.
