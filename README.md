@@ -1,80 +1,89 @@
-# 🌱 EcoReport
+# EcoReport
 
-**Report, track and visualise local environmental issues on an interactive map.**
+**Report, track, and visualize local environmental issues on an interactive civic registry and India GIS map.**
 
-EcoReport is a civic-tech demo where citizens report problems such as air and water pollution, sewage overflow, plastic waste, tree felling and waste dumping, and moderators review and act on them.
+EcoReport is a full-stack civic-tech application where citizens report neighborhood environmental concerns (waste, water, air, noise, tree damage, and drainage) with exact GPS coordinates and photo evidence, while administrators triage submissions, record resolution audit notes, inspect analytics, and oversee registered accounts.
 
-## ✨ Features
+---
 
-- 🗺️ **Map reporting:** pin an issue, choose a category, describe it and attach a photo
-- 📊 **Dashboard:** issue counts and severity charts by Indian state and district
-- 🔄 **Status tracking:** submitted, under review, resolved or rejected
-- 🔐 **Accounts:** secure sign-in with user and moderator roles
-- 👀 **Preview mode:** explore the app with sample data, no database needed
+## Case Study Login Credentials
 
-## 🛠️ Tech Stack
+Use the pre-configured accounts below to test Citizen vs. Administrator workflows immediately after launching locally or on Vercel.
 
-| Layer              | Technologies                                            |
-| ------------------ | ------------------------------------------------------- |
-| Frontend           | React 19, TypeScript, Vite, Tailwind CSS, Framer Motion |
-| Maps & charts      | Leaflet, React-Leaflet, Recharts                        |
-| Backend (optional) | Node.js, Express, PostgreSQL                            |
-| Auth               | express-session, bcryptjs                               |
-| Deployment         | GitHub Actions, Render                                  |
+| Role | User ID (Email) | Password | Key Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Administrator** | `admin@ecoreport.in` | `EcoAdmin@2026` | Operations Console, triage & status transitions (`Pending` → `In Progress` → `Resolved`), custom municipal audit notes, CSV registry export, India-wide analytics, and registered users directory |
+| **Citizen (Demo User)** | `citizen@ecoreport.in` | `EcoCitizen@2026` | Submit new geotagged environmental reports with photo uploads, track personal report timelines, and view personal dashboard metrics |
 
-## 🚀 Quick Start
+> You can override these defaults in production by setting `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `DEMO_USER_EMAIL`, `DEMO_USER_PASSWORD`, and `DEMO_USER_NAME` in your environment variables.
 
-Requires **Node.js 22.12+** and npm.
+---
+
+## Role-Based Feature Breakdown (Citizen vs. Admin)
+
+### Citizen Account (`user`)
+- **Report Submission:** Log issues with category, severity, GPS coordinate detection / Google Maps link, and photo evidence.
+- **Personal Dashboard & Registry:** Track the live resolution status and timestamped updates of your own submitted reports.
+- **Self-Registration:** Create a new citizen account anytime via **Join Community** / **Sign Up**.
+
+### Administrator Account (`admin`)
+- **Operations Console:** View system-wide KPIs (`All Reports`, `Pending Review`, `In Progress`, `Resolved`) and live resolution progress bar.
+- **Moderation & Triage Queue:** Filter all neighborhood submissions by status or severity, update report status inline, and attach custom official review notes saved to each report's audit timeline.
+- **Registry Export:** Download the filtered community report registry as a CSV file (`Export CSV`) for municipal or case-study reporting.
+- **Registered Accounts Directory:** Inspect all community and administrator accounts, their roles, join dates, and total report counts.
+- **Full Analytics & India GIS Map:** Analyze category distributions, resolution rates, and state/city environmental feeds across 36 states & union territories.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, Framer Motion |
+| Maps & Charts | Leaflet, React-Leaflet, Recharts |
+| Backend | Node.js, Express 5, Multer, bcryptjs |
+| Database & Auth | PostgreSQL (`pg`) with automatic in-memory fallback + HMAC-signed `HttpOnly` cookies & Bearer session tokens |
+| Deployment | Vercel (`vercel.json` + `/api/index.js`) or Node (`npm start`) |
+
+---
+
+## Quick Start (Local)
+
+Requires **Node.js 22+** and npm.
 
 ```bash
-npm run install:all
+npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Windows users can run `setup-windows.bat` instead of the first command.
+Open `http://localhost:3000`. The unified server runs Express `/api/*` routes alongside the Vite dev server—no separate backend terminal or database setup is required to start exploring.
 
-## 🗄️ Backend Setup (Optional)
+---
 
-Needed for accounts and saved reports. Requires **PostgreSQL 15+**.
+## Optional PostgreSQL Setup
 
-1. Create a database named `ecoreport`.
-2. In `backend/.env`, set `DATABASE_URL` and a `SESSION_SECRET` of at least 32 characters.
-3. In the root `.env`, set `VITE_API_BASE_URL=http://localhost:4000`.
-4. Initialise the database and start the API:
+To persist accounts and reports in PostgreSQL:
 
-```bash
-npm --prefix backend run db:init
-npm run dev:backend
-```
+1. Create a PostgreSQL database named `ecoreport`.
+2. Copy `.env.example` to `.env` and set `DATABASE_URL` and a `SESSION_SECRET` (at least 32 characters).
+3. Start the app (`npm run dev`). The schema and default `admin@ecoreport.in` / `citizen@ecoreport.in` accounts initialize automatically on first connection.
 
-5. In a second terminal, run `npm run dev`.
+---
 
-Check the API at `http://localhost:4000/api/health`.
+## Deploying to Vercel
 
-## 📜 Commands
+This repository is pre-configured for zero-config Vercel deployment via `vercel.json` and `/api/index.js`:
 
-| Command               | Action               |
-| --------------------- | -------------------- |
-| `npm run dev`         | Start the frontend   |
-| `npm run dev:backend` | Start the API        |
-| `npm run dev:full`    | Start both           |
-| `npm run build`       | Build for production |
-| `npm run preview`     | Preview the build    |
+1. Import the repository into Vercel (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist`).
+2. Add environment variables if connecting PostgreSQL (`DATABASE_URL`, `SESSION_SECRET`). Without `DATABASE_URL`, the serverless API runs with cold-start-resilient signed session cookies and encrypted account persistence.
+3. Deploy and test **Admin Login** (`admin@ecoreport.in` / `EcoAdmin@2026`) or **User Login** (`citizen@ecoreport.in` / `EcoCitizen@2026`).
 
-## 📁 Project Structure
+---
 
-```
-├── src/          # React app
-├── components/   # Map and UI components
-├── lib/          # Utilities and sample data
-├── public/       # Images and GeoJSON
-└── backend/      # Express API and database schema
-```
+## Commands
 
-## 📝 Notes
-
-- Map tiles and reverse geocoding need an internet connection.
-- Photos are stored in `backend/uploads/`. Use durable object storage in production.
-- Never commit `.env` files or put secrets in `VITE_` variables.
-
-See [`backend/README.md`](backend/README.md) for roles, database and storage details.
+| Command | Action |
+| :--- | :--- |
+| `npm run dev` | Start unified Express + Vite dev server on port 3000 |
+| `npm run build` | Type-check and build production frontend (`dist/`) |
+| `npm start` | Run production server serving `dist/` and `/api/*` |

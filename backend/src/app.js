@@ -1,0 +1,862 @@
+import 'dotenv/config'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import bcrypt from 'bcryptjs'
+import cors from 'cors'
+import express from 'express'
+import { rateLimit } from 'express-rate-limit'
+import multer from 'multer'
+import pg from 'pg'
+
+const { Pool } = pg
+const isVercel = Boolean(process.env.VERCEL)
+const isProduction = process.env.NODE_ENV === 'production' || isVercel
+const SESSION_COOKIE = 'ecoreport.sid'
+const VAULT_COOKIE = 'ecoreport.acct'
+const REPS_COOKIE = 'ecoreport.reps'
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7
+
+const secretSource = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+  ? process.env.SESSION_SECRET
+  : `ecoreport-${process.env.VERCEL_PROJECT_ID || process.env.VERCEL_GIT_REPO_ID || process.cwd()}`
+const sessionSecret = createHash('sha256').update(secretSource).digest()
+
+const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@ecoreport.in').trim().toLowerCase()
+const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.length >= 8
+  ? process.env.ADMIN_PASSWORD
+  : 'EcoAdmin@2026'
+const DEFAULT_ADMIN_NAME = (process.env.ADMIN_NAME || 'EcoReport Admin').trim().slice(0, 100)
+
+const DEFAULT_DEMO_EMAIL = (process.env.DEMO_USER_EMAIL || 'citizen@ecoreport.in').trim().toLowerCase()
+const DEFAULT_DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD && process.env.DEMO_USER_PASSWORD.length >= 8
+  ? process.env.DEMO_USER_PASSWORD
+  : 'EcoCitizen@2026'
+const DEFAULT_DEMO_NAME = (process.env.DEMO_USER_NAME || 'Aarav Sharma').trim().slice(0, 100)
+
+const uploadDir = isVercel
+  ? '/tmp/ecoreport-uploads'
+  : fileURLToPath(new URL('../uploads/', import.meta.url))
+await mkdir(uploadDir, { recursive: true }).catch(() => {})
+
+// --- Signed stateless session & encrypted fallback account helpers ---
+function signToken(payload) {
+  const data = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
+  const sig = createHmac('sha256', sessionSecret).update(data).digest('base64url')
+  return `${data}.${sig}`
+}
+
+function verifyToken(token) {
+  if (!token || typeof token !== 'string') return null
+  const dot = token.indexOf('.')
+  if (dot <= 0) return null
+  const data = token.slice(0, dot)
+  const sig = token.slice(dot + 1)
+  const expected = createHmac('sha256', sessionSecret).update(data).digest('base64url')
+  const sigBuf = Buffer.from(sig)
+  const expBuf = Buffer.from(expected)
+  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'))
+    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function encryptVault(accounts) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', sessionSecret, iv)
+  const plaintext = Buffer.from(JSON.stringify(accounts.slice(0, 5)), 'utf8')
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`
+}
+
+function decryptVault(token) {
+  if (!token || typeof token !== 'string') return []
+  const parts = token.split('.')
+  if (parts.length !== 3) return []
+  try {
+    const iv = Buffer.from(parts[0], 'base64url')
+    const tag = Buffer.from(parts[1], 'base64url')
+    const encrypted = Buffer.from(parts[2], 'base64url')
+    const decipher = createDecipheriv('aes-256-gcm', sessionSecret, iv)
+    decipher.setAuthTag(tag)
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8')
+    const parsed = JSON.parse(decrypted)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function parseCookies(header) {
+  const cookies = {}
+  if (!header || typeof header !== 'string') return cookies
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    const key = part.slice(0, eq).trim()
+    const val = part.slice(eq + 1).trim()
+    try {
+      cookies[key] = decodeURIComponent(val)
+    } catch {
+      cookies[key] = val
+    }
+  }
+  return cookies
+}
+
+function cookieOptions(req, maxAgeMs) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https'
+  const sameSite = process.env.SESSION_SAME_SITE || (isHttps ? 'none' : 'lax')
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite,
+    path: '/',
+    ...(typeof maxAgeMs === 'number' ? { maxAge: maxAgeMs } : {}),
+  }
+}
+
+// --- Database connection & lazy schema bootstrap ---
+let pool = null
+let dbMode = 'mock'
+let dbInitPromise = null
+
+const SCHEMA_SQL = `
+DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS pgcrypto; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE report_severity AS ENUM ('Low', 'Medium', 'High'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE report_status AS ENUM ('Pending', 'In Progress', 'Resolved'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE SEQUENCE IF NOT EXISTS report_number_seq START WITH 1043;
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name VARCHAR(100) NOT NULL,
+  email VARCHAR(254) NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role VARCHAR(20) NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'moderator', 'admin')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_code TEXT NOT NULL UNIQUE DEFAULT ('ER-' || nextval('report_number_seq')::TEXT),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  type VARCHAR(30) NOT NULL CHECK (type IN ('Waste', 'Water', 'Air', 'Noise', 'Trees', 'Drainage', 'Other')),
+  description VARCHAR(1000) NOT NULL,
+  location VARCHAR(180) NOT NULL,
+  gmaps_url TEXT,
+  latitude DOUBLE PRECISION CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
+  longitude DOUBLE PRECISION CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
+  severity report_severity NOT NULL DEFAULT 'Medium',
+  status report_status NOT NULL DEFAULT 'Pending',
+  photo_url TEXT,
+  observed_on DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((latitude IS NULL) = (longitude IS NULL))
+);
+CREATE TABLE IF NOT EXISTS report_status_updates (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  old_status report_status,
+  new_status report_status NOT NULL,
+  note VARCHAR(500),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS reports_status_created_idx ON reports(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS reports_type_created_idx ON reports(type, created_at DESC);
+CREATE INDEX IF NOT EXISTS report_updates_report_created_idx ON report_status_updates(report_id, created_at);
+`
+
+async function initDb() {
+  if (!process.env.DATABASE_URL) {
+    dbMode = 'mock'
+    return false
+  }
+  try {
+    const dbUrl = process.env.DATABASE_URL
+    const isLocalDb = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1') || dbUrl.includes('sslmode=disable')
+    const candidatePool = new Pool({
+      connectionString: dbUrl,
+      max: isVercel ? 5 : 10,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 5000,
+      ssl: isLocalDb ? false : { rejectUnauthorized: false },
+    })
+    candidatePool.on('error', err => {
+      console.error('PostgreSQL pool error:', err.message)
+    })
+    await candidatePool.query('SELECT 1')
+    await candidatePool.query(SCHEMA_SQL)
+    const adminHash = await bcrypt.hash(DEFAULT_ADMIN_PASSWORD, 12)
+    await candidatePool.query(
+      `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'admin')
+       ON CONFLICT (email) DO NOTHING`,
+      [DEFAULT_ADMIN_NAME, DEFAULT_ADMIN_EMAIL, adminHash],
+    )
+    const demoHash = await bcrypt.hash(DEFAULT_DEMO_PASSWORD, 12)
+    await candidatePool.query(
+      `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'user')
+       ON CONFLICT (email) DO NOTHING`,
+      [DEFAULT_DEMO_NAME, DEFAULT_DEMO_EMAIL, demoHash],
+    )
+    pool = candidatePool
+    dbMode = 'postgresql'
+    return true
+  } catch (error) {
+    console.warn(`[EcoReport] PostgreSQL unavailable (${error.message}) — using in-memory fallback`)
+    dbMode = 'mock'
+    return false
+  }
+}
+
+async function ensureDbReady() {
+  if (!dbInitPromise) dbInitPromise = initDb()
+  await dbInitPromise
+  return dbMode === 'postgresql' && pool !== null
+}
+
+// --- In-memory fallback store ---
+const mockUsers = []
+const mockReports = [
+  {
+    id: 'mock-rep-1042',
+    report_code: 'ER-1042',
+    user_id: 'mock-user-1',
+    type: 'Waste',
+    description: 'Overflowing bins near the park entrance need attention.',
+    location: 'Carter Road, Bandra West',
+    gmaps_url: 'https://www.google.com/maps?q=19.0596,72.8295',
+    latitude: 19.0596,
+    longitude: 72.8295,
+    severity: 'High',
+    status: 'In Progress',
+    photo_url: null,
+    observed_on: '2026-10-18',
+    created_at: '2026-10-18T09:30:00Z',
+    updated_at: '2026-10-19T08:00:00Z',
+    submitter: 'Aarav S.',
+  },
+  {
+    id: 'mock-rep-1041',
+    report_code: 'ER-1041',
+    user_id: 'mock-user-2',
+    type: 'Water',
+    description: 'A leaking public tap is leaving water pooled on the footpath.',
+    location: 'Lake Road, Powai',
+    gmaps_url: 'https://www.google.com/maps?q=19.1176,72.9060',
+    latitude: 19.1176,
+    longitude: 72.9060,
+    severity: 'Medium',
+    status: 'Pending',
+    photo_url: null,
+    observed_on: '2026-10-17',
+    created_at: '2026-10-17T12:10:00Z',
+    updated_at: '2026-10-17T12:10:00Z',
+    submitter: 'Mira P.',
+  },
+  {
+    id: 'mock-rep-1040',
+    report_code: 'ER-1040',
+    user_id: 'mock-user-3',
+    type: 'Trees',
+    description: 'Several young trees have been damaged beside the road.',
+    location: 'Hiranandani Gardens, Powai',
+    gmaps_url: 'https://www.google.com/maps?q=19.1197,72.9050',
+    latitude: 19.1197,
+    longitude: 72.9050,
+    severity: 'Low',
+    status: 'Resolved',
+    photo_url: null,
+    observed_on: '2026-10-16',
+    created_at: '2026-10-16T07:20:00Z',
+    updated_at: '2026-10-18T15:00:00Z',
+    submitter: 'Dev N.',
+  },
+  {
+    id: 'mock-rep-1039',
+    report_code: 'ER-1039',
+    user_id: 'mock-user-4',
+    type: 'Air',
+    description: 'Heavy smoke and dust are affecting nearby homes in the evening.',
+    location: 'Andheri East',
+    gmaps_url: 'https://www.google.com/maps?q=19.1136,72.8697',
+    latitude: 19.1136,
+    longitude: 72.8697,
+    severity: 'High',
+    status: 'In Progress',
+    photo_url: null,
+    observed_on: '2026-10-15',
+    created_at: '2026-10-15T15:40:00Z',
+    updated_at: '2026-10-16T09:00:00Z',
+    submitter: 'Sana R.',
+  },
+  {
+    id: 'mock-rep-1038',
+    report_code: 'ER-1038',
+    user_id: 'mock-user-5',
+    type: 'Noise',
+    description: 'Repeated late-night construction noise is disturbing residents.',
+    location: 'Vashi, Navi Mumbai',
+    gmaps_url: 'https://www.google.com/maps?q=19.0771,72.9980',
+    latitude: 19.0771,
+    longitude: 72.9980,
+    severity: 'Medium',
+    status: 'Pending',
+    photo_url: null,
+    observed_on: '2026-10-14',
+    created_at: '2026-10-14T18:15:00Z',
+    updated_at: '2026-10-14T18:15:00Z',
+    submitter: 'Kabir M.',
+  },
+]
+const mockUpdates = [
+  { id: 'up1', report_code: 'ER-1042', changed_by: 'EcoWatch', old_status: null, new_status: 'Pending', note: 'Report received and shared with the local team.', created_at: '2026-10-18T09:30:00Z' },
+  { id: 'up2', report_code: 'ER-1042', changed_by: 'EcoWatch team', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup has been scheduled.', created_at: '2026-10-19T08:00:00Z' },
+]
+let mockReportCounter = 1043
+
+let mockSeedPromise = null
+async function seedEnvMockUsers() {
+  if (mockSeedPromise) return mockSeedPromise
+  mockSeedPromise = (async () => {
+    const seededCommunity = [
+      {
+        id: 'env-admin-1',
+        name: DEFAULT_ADMIN_NAME,
+        email: DEFAULT_ADMIN_EMAIL,
+        password_hash: await bcrypt.hash(DEFAULT_ADMIN_PASSWORD, 10),
+        role: 'admin',
+        created_at: '2026-10-01T08:00:00Z',
+      },
+      {
+        id: 'mock-user-1',
+        name: DEFAULT_DEMO_NAME,
+        email: DEFAULT_DEMO_EMAIL,
+        password_hash: await bcrypt.hash(DEFAULT_DEMO_PASSWORD, 10),
+        role: 'user',
+        created_at: '2026-10-05T09:15:00Z',
+      },
+      {
+        id: 'mock-user-2',
+        name: 'Mira Patel',
+        email: 'mira.patel@ecoreport.in',
+        password_hash: '',
+        role: 'user',
+        created_at: '2026-10-09T11:20:00Z',
+      },
+      {
+        id: 'mock-user-3',
+        name: 'Dev Nair',
+        email: 'dev.nair@ecoreport.in',
+        password_hash: '',
+        role: 'user',
+        created_at: '2026-10-11T14:40:00Z',
+      },
+      {
+        id: 'mock-user-4',
+        name: 'Sana Rao',
+        email: 'sana.rao@ecoreport.in',
+        password_hash: '',
+        role: 'user',
+        created_at: '2026-10-12T16:10:00Z',
+      },
+      {
+        id: 'mock-user-5',
+        name: 'Kabir Mehta',
+        email: 'kabir.mehta@ecoreport.in',
+        password_hash: '',
+        role: 'user',
+        created_at: '2026-10-13T10:05:00Z',
+      },
+    ]
+    for (const account of seededCommunity) {
+      if (!mockUsers.some(u => u.email === account.email)) {
+        mockUsers.push(account)
+      }
+    }
+  })()
+  return mockSeedPromise
+}
+void seedEnvMockUsers()
+
+const app = express()
+app.set('trust proxy', 1)
+
+if (process.env.FRONTEND_ORIGIN) {
+  const frontendUrl = new URL(process.env.FRONTEND_ORIGIN)
+  const frontendOrigins = [frontendUrl.origin]
+  if (frontendUrl.hostname === 'localhost') {
+    frontendUrl.hostname = '127.0.0.1'
+    frontendOrigins.push(frontendUrl.origin)
+  } else if (frontendUrl.hostname === '127.0.0.1') {
+    frontendUrl.hostname = 'localhost'
+    frontendOrigins.push(frontendUrl.origin)
+  }
+  if (!isProduction) frontendOrigins.push(/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/)
+  app.use(cors({ origin: frontendOrigins, credentials: true, methods: ['GET', 'POST', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }))
+} else {
+  app.use(cors({ origin: true, credentials: true, methods: ['GET', 'POST', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }))
+}
+
+app.use(express.json({ limit: '1mb' }))
+app.use('/uploads', express.static(uploadDir, { maxAge: isProduction ? '1d' : 0, dotfiles: 'deny' }))
+
+// Parse session cookie or Bearer token on every request (stateless HMAC-signed token survives cold starts)
+app.use((req, _res, next) => {
+  const cookies = parseCookies(req.headers.cookie)
+  req.cookies = cookies
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : ''
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+  req.authSession = verifyToken(cookies[SESSION_COOKIE]) || verifyToken(bearerToken)
+  next()
+})
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+})
+
+const photoUpload = multer({
+  storage: isVercel
+    ? multer.memoryStorage()
+    : multer.diskStorage({
+        destination: (_req, _file, callback) => callback(null, uploadDir),
+        filename: (_req, file, callback) => callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+      }),
+  limits: { fileSize: isVercel ? 2 * 1024 * 1024 : 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)
+    ? callback(null, true)
+    : callback(new Error('File type not allowed')),
+})
+
+const publicUser = row => ({ id: row.id, name: row.name, email: row.email, role: row.role, created_at: row.created_at })
+const validEmail = email => typeof email === 'string' && email.trim().length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+const validReportTypes = new Set(['Waste', 'Water', 'Air', 'Noise', 'Trees', 'Drainage', 'Other'])
+const validSeverities = new Set(['Low', 'Medium', 'High'])
+const validStatuses = new Set(['Pending', 'In Progress', 'Resolved'])
+
+function isGoogleMapsUrl(value) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && (url.hostname === 'google.com' || url.hostname === 'maps.google.com' || url.hostname.endsWith('.google.com') || url.hostname === 'goo.gl' || url.hostname.endsWith('.goo.gl'))
+  } catch { return false }
+}
+
+function getCookieReports(req) {
+  return decryptVault(req.cookies?.[REPS_COOKIE]).filter(r => r && r.report_code)
+}
+
+function saveCookieReport(req, res, row) {
+  const compact = {
+    ...row,
+    photo_url: row.photo_url && row.photo_url.startsWith('data:') ? null : row.photo_url,
+  }
+  const existing = getCookieReports(req).filter(r => r.report_code !== row.report_code)
+  existing.unshift(compact)
+  res.cookie(REPS_COOKIE, encryptVault(existing), cookieOptions(req, 1000 * 60 * 60 * 24 * 14))
+}
+
+function mergedMockReports(req) {
+  const fromCookie = getCookieReports(req)
+  const byCode = new Map(mockReports.map(r => [r.report_code, r]))
+  for (const r of fromCookie) {
+    const mem = byCode.get(r.report_code)
+    if (!mem) byCode.set(r.report_code, r)
+    else if (new Date(r.updated_at).getTime() > new Date(mem.updated_at).getTime()) byCode.set(r.report_code, { ...mem, ...r, photo_url: mem.photo_url || r.photo_url })
+  }
+  return Array.from(byCode.values())
+}
+
+function setSessionCookie(req, res, user) {
+  const token = signToken({
+    userId: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    created_at: user.created_at,
+    exp: Date.now() + SESSION_TTL_MS,
+  })
+  res.cookie(SESSION_COOKIE, token, cookieOptions(req, SESSION_TTL_MS))
+  return token
+}
+
+function saveVaultAccount(req, res, userRow) {
+  const existing = decryptVault(req.cookies?.[VAULT_COOKIE]).filter(u => u.email !== userRow.email)
+  existing.unshift({
+    id: userRow.id,
+    name: userRow.name,
+    email: userRow.email,
+    password_hash: userRow.password_hash,
+    role: userRow.role,
+    created_at: userRow.created_at,
+  })
+  res.cookie(VAULT_COOKIE, encryptVault(existing), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
+}
+
+function requireUser(req, res, next) {
+  if (!req.authSession?.userId) return res.status(401).json({ message: 'Sign in to continue.' })
+  next()
+}
+function requireAdmin(req, res, next) {
+  if (req.authSession?.role !== 'admin') return res.status(403).json({ message: 'Administrator permission is required.' })
+  next()
+}
+function parseNullableNumber(value) {
+  if (value === undefined || value === null || value === '') return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : NaN
+}
+function reportFromRow(row) {
+  return {
+    id: row.report_code, user_id: row.user_id, type: row.type, description: row.description,
+    location: row.location, gmaps_url: row.gmaps_url, latitude: row.latitude, longitude: row.longitude, severity: row.severity,
+    status: row.status, photo_url: row.photo_url, created_at: row.created_at, updated_at: row.updated_at,
+    submitter: row.submitter,
+  }
+}
+const reportSelect = `SELECT r.id, r.report_code, r.user_id, r.type, r.description, r.location, r.latitude, r.longitude,
+  r.gmaps_url, r.severity, r.status, r.photo_url, r.observed_on, r.created_at, r.updated_at, u.name AS submitter
+  FROM reports r JOIN users u ON u.id = r.user_id`
+
+app.get('/api/health', async (_req, res) => {
+  const hasPg = await ensureDbReady()
+  if (!hasPg) return res.json({ status: 'ok', database: 'mock' })
+  await pool.query('SELECT 1')
+  res.json({ status: 'ok', database: 'connected' })
+})
+
+app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  const { name, email, password } = req.body || {}
+  const cleanName = typeof name === 'string' ? name.trim() : ''
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  if (cleanName.length < 2 || cleanName.length > 100 || !validEmail(cleanEmail) || typeof password !== 'string' || password.length < 8 || password.length > 72) {
+    return res.status(400).json({ message: 'Enter a name, valid email, and password between 8 and 72 characters.' })
+  }
+  const hasPg = await ensureDbReady()
+  const passwordHash = await bcrypt.hash(password, 10)
+
+  if (!hasPg) {
+    const vaultUsers = decryptVault(req.cookies?.[VAULT_COOKIE])
+    if (mockUsers.some(u => u.email === cleanEmail) || vaultUsers.some(u => u.email === cleanEmail)) {
+      return res.status(409).json({ message: 'An account with this email already exists.' })
+    }
+    const newUser = {
+      id: randomUUID(),
+      name: cleanName,
+      email: cleanEmail,
+      password_hash: passwordHash,
+      role: 'user',
+      created_at: new Date().toISOString(),
+    }
+    mockUsers.push(newUser)
+    saveVaultAccount(req, res, newUser)
+    const token = setSessionCookie(req, res, newUser)
+    return res.status(201).json({ user: publicUser(newUser), token })
+  }
+
+  try {
+    const { rows } = await pool.query(
+      'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email, role, created_at',
+      [cleanName, cleanEmail, passwordHash],
+    )
+    const token = setSessionCookie(req, res, rows[0])
+    res.status(201).json({ user: publicUser(rows[0]), token })
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' })
+    throw error
+  }
+})
+
+app.post('/api/auth/login', authLimiter, async (req, res) => {
+  const { email, password, role = 'user' } = req.body || {}
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  if (!validEmail(cleanEmail) || typeof password !== 'string' || !['user', 'admin'].includes(role)) {
+    return res.status(400).json({ message: 'Enter a valid email, password, and account type.' })
+  }
+  const hasPg = await ensureDbReady()
+  let userRow
+
+  if (!hasPg) {
+    await seedEnvMockUsers()
+    userRow = mockUsers.find(u => u.email === cleanEmail && u.password_hash)
+    if (!userRow) {
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === cleanEmail && u.password_hash)
+      if (vaultUser) {
+        const idx = mockUsers.findIndex(u => u.email === cleanEmail)
+        if (idx >= 0) mockUsers[idx] = vaultUser
+        else mockUsers.push(vaultUser)
+        userRow = vaultUser
+      }
+    }
+  } else {
+    const { rows } = await pool.query('SELECT id, name, email, role, created_at, password_hash FROM users WHERE email = $1', [cleanEmail])
+    userRow = rows[0]
+  }
+
+  if (!userRow || !(await bcrypt.compare(password, userRow.password_hash))) {
+    return res.status(401).json({ message: 'Email or password is incorrect.' })
+  }
+  if (userRow.role !== role) {
+    return res.status(403).json({ message: role === 'admin' ? 'This account does not have administrator access.' : 'Use the administrator login for this account.' })
+  }
+
+  if (!hasPg) saveVaultAccount(req, res, userRow)
+  const token = setSessionCookie(req, res, userRow)
+  res.json({ user: publicUser(userRow), token })
+})
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie(SESSION_COOKIE, cookieOptions(req))
+  res.status(204).end()
+})
+
+app.get('/api/auth/me', async (req, res) => {
+  if (!req.authSession?.userId) return res.status(401).json({ message: 'You are not signed in.' })
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    const user = {
+      id: req.authSession.userId,
+      name: req.authSession.name,
+      email: req.authSession.email,
+      role: req.authSession.role,
+      created_at: req.authSession.created_at,
+    }
+    if (!mockUsers.some(u => u.id === user.id)) {
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === user.email && u.password_hash)
+      mockUsers.push(vaultUser || { ...user, password_hash: '' })
+    }
+    return res.json({ user: publicUser(user) })
+  }
+  const { rows } = await pool.query('SELECT id, name, email, role, created_at FROM users WHERE id = $1', [req.authSession.userId])
+  if (!rows[0]) return res.status(401).json({ message: 'Your session has expired. Sign in again.' })
+  res.json({ user: publicUser(rows[0]) })
+})
+
+app.get('/api/reports', requireUser, async (req, res) => {
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    const all = mergedMockReports(req)
+    const list = req.authSession.role === 'admin'
+      ? all
+      : all.filter(r => r.user_id === req.authSession.userId)
+    return res.json({ reports: [...list].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(reportFromRow) })
+  }
+  const where = req.authSession.role === 'admin' ? '' : ' WHERE r.user_id = $1'
+  const params = req.authSession.role === 'admin' ? [] : [req.authSession.userId]
+  const { rows } = await pool.query(`${reportSelect}${where} ORDER BY r.created_at DESC`, params)
+  res.json({ reports: rows.map(reportFromRow) })
+})
+
+app.get('/api/reports/:id', requireUser, async (req, res) => {
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    const row = mergedMockReports(req).find(r => r.report_code === req.params.id && (req.authSession.role === 'admin' || r.user_id === req.authSession.userId))
+    if (!row) return res.status(404).json({ message: 'Report not found.' })
+    const report = reportFromRow(row)
+    report.updates = mockUpdates
+      .filter(u => u.report_code === req.params.id)
+      .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
+    return res.json({ report })
+  }
+  const access = req.authSession.role === 'admin' ? '' : ' AND r.user_id = $2'
+  const params = req.authSession.role === 'admin' ? [req.params.id] : [req.params.id, req.authSession.userId]
+  const { rows } = await pool.query(`${reportSelect} WHERE r.report_code = $1${access}`, params)
+  if (!rows[0]) return res.status(404).json({ message: 'Report not found.' })
+  const report = reportFromRow(rows[0])
+  const history = await pool.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'EcoWatch team') AS changed_by,
+    s.old_status, s.new_status, s.note, s.created_at FROM report_status_updates s
+    JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
+    WHERE r.report_code = $1 ORDER BY s.created_at ASC`, [req.params.id])
+  report.updates = history.rows
+  res.json({ report })
+})
+
+app.get('/api/admin/users', requireUser, requireAdmin, async (req, res) => {
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    await seedEnvMockUsers()
+    const allReports = mergedMockReports(req)
+    const users = mockUsers.map(u => ({
+      ...publicUser(u),
+      report_count: allReports.filter(r => r.user_id === u.id).length,
+    }))
+    return res.json({ users })
+  }
+  const { rows } = await pool.query(`SELECT u.id, u.name, u.email, u.role, u.created_at,
+    COUNT(r.id)::int AS report_count FROM users u LEFT JOIN reports r ON r.user_id = u.id
+    GROUP BY u.id ORDER BY u.created_at DESC`)
+  res.json({ users: rows })
+})
+
+app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, res) => {
+  const { type, description, location, gmaps_url: gmapsUrl, severity = 'Medium', date } = req.body || {}
+  const latitude = parseNullableNumber(req.body?.latitude)
+  const longitude = parseNullableNumber(req.body?.longitude)
+  if (!validReportTypes.has(type) || typeof description !== 'string' || description.trim().length < 12 || description.length > 1000 || typeof location !== 'string' || !location.trim() || location.trim().length > 180 || !isGoogleMapsUrl(gmapsUrl) || !validSeverities.has(severity)) {
+    return res.status(400).json({ message: 'Choose an issue type, describe it, and provide a valid Google Maps link.' })
+  }
+  if (Number.isNaN(latitude) || Number.isNaN(longitude) || ((latitude === null) !== (longitude === null)) || (latitude !== null && (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180))) {
+    return res.status(400).json({ message: 'Provide both valid latitude and longitude values, or leave both blank.' })
+  }
+  const observedOn = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date().toISOString().slice(0, 10)
+  let photoUrl = null
+  if (req.file) {
+    if (isVercel && req.file.buffer) {
+      photoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
+    } else if (req.file.filename) {
+      photoUrl = `/uploads/${req.file.filename}`
+    }
+  }
+
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    const submitter = req.authSession.name || mockUsers.find(u => u.id === req.authSession.userId)?.name || 'Community member'
+    const now = new Date().toISOString()
+    const reportCode = `ER-${mockReportCounter++}`
+    const row = {
+      id: randomUUID(),
+      report_code: reportCode,
+      user_id: req.authSession.userId,
+      type,
+      description: description.trim(),
+      location: location.trim(),
+      gmaps_url: gmapsUrl.trim(),
+      latitude,
+      longitude,
+      severity,
+      status: 'Pending',
+      photo_url: photoUrl,
+      observed_on: observedOn,
+      created_at: now,
+      updated_at: now,
+      submitter,
+    }
+    mockReports.unshift(row)
+    saveCookieReport(req, res, row)
+    mockUpdates.push({
+      id: randomUUID(),
+      report_code: reportCode,
+      changed_by: submitter,
+      old_status: null,
+      new_status: 'Pending',
+      note: 'Report received by the EcoReport registry.',
+      created_at: now,
+    })
+    return res.status(201).json({ report: reportFromRow(row) })
+  }
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query(`INSERT INTO reports (user_id, type, description, location, gmaps_url, latitude, longitude, severity, photo_url, observed_on)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, [req.authSession.userId, type, description.trim(), location.trim(), gmapsUrl.trim(), latitude, longitude, severity, photoUrl, observedOn])
+    const reportDbId = rows[0].id
+    await client.query('INSERT INTO report_status_updates (report_id, changed_by, old_status, new_status, note) VALUES ($1, $2, NULL, $3, $4)', [reportDbId, req.authSession.userId, 'Pending', 'Report received by the EcoReport registry.'])
+    const report = await client.query(`${reportSelect} WHERE r.id = $1`, [reportDbId])
+    await client.query('COMMIT')
+    res.status(201).json({ report: reportFromRow(report.rows[0]) })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally { client.release() }
+})
+
+app.patch('/api/reports/:id/status', requireUser, requireAdmin, async (req, res) => {
+  const { status, note = '' } = req.body || {}
+  if (!validStatuses.has(status) || typeof note !== 'string' || note.length > 500) {
+    return res.status(400).json({ message: 'Choose a valid status and a note under 500 characters.' })
+  }
+  const trimmedNote = note.trim()
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    let row = mockReports.find(r => r.report_code === req.params.id)
+    if (!row) {
+      row = getCookieReports(req).find(r => r.report_code === req.params.id)
+      if (row) mockReports.unshift(row)
+    }
+    if (!row) return res.status(404).json({ message: 'Report not found.' })
+    if (row.status !== status || trimmedNote) {
+      const oldStatus = row.status
+      row.status = status
+      row.updated_at = new Date().toISOString()
+      const changer = req.authSession.name || 'EcoReport Admin'
+      mockUpdates.push({ id: randomUUID(), report_code: row.report_code, changed_by: changer, old_status: oldStatus, new_status: status, note: trimmedNote || null, created_at: row.updated_at })
+    }
+    saveCookieReport(req, res, row)
+    const updates = mockUpdates
+      .filter(u => u.report_code === row.report_code)
+      .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
+    return res.json({ report: { ...reportFromRow(row), updates } })
+  }
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const current = await client.query('SELECT id, status FROM reports WHERE report_code = $1 FOR UPDATE', [req.params.id])
+    if (!current.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Report not found.' }) }
+    if (current.rows[0].status !== status || trimmedNote) {
+      await client.query('UPDATE reports SET status = $1, updated_at = NOW() WHERE id = $2', [status, current.rows[0].id])
+      await client.query('INSERT INTO report_status_updates (report_id, changed_by, old_status, new_status, note) VALUES ($1, $2, $3, $4, $5)', [current.rows[0].id, req.authSession.userId, current.rows[0].status, status, trimmedNote || null])
+    }
+    const report = await client.query(`${reportSelect} WHERE r.id = $1`, [current.rows[0].id])
+    const history = await client.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'EcoWatch team') AS changed_by,
+      s.old_status, s.new_status, s.note, s.created_at FROM report_status_updates s
+      JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
+      WHERE r.id = $1 ORDER BY s.created_at ASC`, [current.rows[0].id])
+    await client.query('COMMIT')
+    res.json({ report: { ...reportFromRow(report.rows[0]), updates: history.rows } })
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally { client.release() }
+})
+
+app.get('/api/analytics/summary', requireUser, requireAdmin, async (req, res) => {
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    const allReports = mergedMockReports(req)
+    const counts = {}
+    for (const r of allReports) counts[r.type] = (counts[r.type] || 0) + 1
+    return res.json({
+      summary: {
+        total: allReports.length,
+        pending: allReports.filter(r => r.status === 'Pending').length,
+        in_progress: allReports.filter(r => r.status === 'In Progress').length,
+        resolved: allReports.filter(r => r.status === 'Resolved').length,
+        categories: Object.entries(counts).map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count),
+      },
+    })
+  }
+  const { rows } = await pool.query(`SELECT COUNT(*)::int AS total,
+    COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending,
+    COUNT(*) FILTER (WHERE status = 'In Progress')::int AS in_progress,
+    COUNT(*) FILTER (WHERE status = 'Resolved')::int AS resolved
+    FROM reports`)
+  const category = await pool.query('SELECT type, COUNT(*)::int AS count FROM reports GROUP BY type ORDER BY count DESC')
+  res.json({ summary: { ...rows[0], categories: category.rows } })
+})
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ message: 'API endpoint not found.' })
+})
+
+app.use((error, _req, res, _next) => {
+  console.error(error)
+  if (error instanceof multer.MulterError) return res.status(400).json({ message: error.code === 'LIMIT_FILE_SIZE' ? 'Photo must be smaller than the upload limit.' : 'The photo could not be uploaded.' })
+  if (error.message === 'File type not allowed') return res.status(400).json({ message: 'Use a JPG, PNG, or WebP photo.' })
+  res.status(500).json({ message: 'The server could not complete that request.' })
+})
+
+export { app, ensureDbReady }
+export async function closePool() {
+  if (pool) await pool.end()
+}
+export default app

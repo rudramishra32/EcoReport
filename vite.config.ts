@@ -14,4 +14,9 @@ const pagesBase =
 export default defineConfig({
   base: process.env.VITE_BASE || pagesBase,
   plugins: [react(), tailwindcss()],
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
+  },
 })
