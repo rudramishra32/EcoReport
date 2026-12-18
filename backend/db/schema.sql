@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS gmaps_url TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution_photo_url TEXT;
+
+CREATE TABLE IF NOT EXISTS report_verifications (
+  report_id UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (report_id, user_id)
+);
 
 CREATE TABLE IF NOT EXISTS report_status_updates (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

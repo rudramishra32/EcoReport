@@ -7,5 +7,7 @@ export interface AdminUser extends User { report_count: number }
 export interface StatusUpdate { id: string; report_id: string; changed_by: string; old_status: ReportStatus | null; new_status: ReportStatus; note?: string; created_at: string }
 export interface Report {
   id: string; user_id: string; type: string; description: string; location: string; gmaps_url?: string; latitude: number | null; longitude: number | null;
-  severity: Severity; status: ReportStatus; photo_url: string | null; created_at: string; updated_at: string; submitter?: string; updates?: StatusUpdate[]
+  severity: Severity; status: ReportStatus; photo_url: string | null; resolution_photo_url?: string | null;
+  verifications_count?: number; verified_by_me?: boolean;
+  created_at: string; updated_at: string; submitter?: string; updates?: StatusUpdate[]
 }

@@ -22,13 +22,15 @@ Use the pre-configured accounts below to test Citizen vs. Administrator workflow
 ## Role-Based Feature Breakdown (Citizen vs. Admin)
 
 ### Citizen Account (`user`)
-- **Report Submission:** Log issues with category, severity, GPS coordinate detection / Google Maps link, and photo evidence.
-- **Personal Dashboard & Registry:** Track the live resolution status and timestamped updates of your own submitted reports.
+- **Report Submission:** Log issues with category, severity, interactive GPS coordinate map pin / Google Maps link, and before-cleanup photo evidence.
+- **Public Community Feed & Neighbor Verification:** Browse all neighborhood environmental reports publicly, filter between **All Neighborhood Reports** and **My Reports**, sort by **Most Verified**, and upvote/verify active local issues.
+- **Personal Dashboard:** Track the live status and timestamped updates of your own submitted reports.
 - **Self-Registration:** Create a new citizen account anytime via **Join Community** / **Sign Up**.
 
 ### Administrator Account (`admin`)
 - **Operations Console:** View system-wide KPIs (`All Reports`, `Pending Review`, `In Progress`, `Resolved`) and live resolution progress bar.
-- **Moderation & Triage Queue:** Filter all neighborhood submissions by status or severity, update report status inline, and attach custom official review notes saved to each report's audit timeline.
+- **Before-and-After Cleanup Proof:** Attach an **after-cleanup verification photo** (`resolution_photo`) alongside official audit notes when transitioning reports to `Resolved` (rendered side-by-side in the report modal).
+- **Moderation & Triage Queue:** Filter all neighborhood submissions by status or severity, inspect neighbor verification counts, and update report status inline.
 - **Registry Export:** Download the filtered community report registry as a CSV file (`Export CSV`) for municipal or case-study reporting.
 - **Registered Accounts Directory:** Inspect all community and administrator accounts, their roles, join dates, and total report counts.
 - **Full Analytics & India GIS Map:** Analyze category distributions, resolution rates, and state/city environmental feeds across 36 states & union territories.
@@ -42,7 +44,7 @@ Use the pre-configured accounts below to test Citizen vs. Administrator workflow
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS, Framer Motion |
 | Maps & Charts | Leaflet, React-Leaflet, Recharts |
 | Backend | Node.js, Express 5, Multer, bcryptjs |
-| Database & Auth | PostgreSQL (`pg`) with automatic in-memory fallback + HMAC-signed `HttpOnly` cookies & Bearer session tokens |
+| Database & Auth | PostgreSQL (`pg` / Neon Postgres) with automatic zero-config cookie & memory fallback + HMAC-signed `HttpOnly` cookies & Bearer tokens |
 | Deployment | Vercel (`vercel.json` + `/api/index.js`) or Node (`npm start`) |
 
 ---
@@ -60,13 +62,18 @@ Open `http://localhost:3000`. The unified server runs Express `/api/*` routes al
 
 ---
 
-## Optional PostgreSQL Setup
+## Neon Postgres Setup Guide (Vercel Production Persistence)
 
-To persist accounts and reports in PostgreSQL:
+Without `DATABASE_URL`, EcoReport runs in zero-config mode (encrypted HTTP-only cookie + memory fallback). Cookie storage has a ~4 KB browser limit, so inline photo uploads and older submissions reset across devices or cold starts. Connecting **Neon Postgres** (free serverless PostgreSQL) gives full multi-user persistence, photo proof storage, and neighbor upvote tracking on Vercel:
 
-1. Create a PostgreSQL database named `ecoreport`.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL` and a `SESSION_SECRET` (at least 32 characters).
-3. Start the app (`npm run dev`). The schema and default `admin@ecoreport.in` / `citizen@ecoreport.in` accounts initialize automatically on first connection.
+1. **Create a Neon Project:** Sign in at [neon.tech](https://neon.tech) and click **New Project** (choose a region close to your Vercel deployment, such as `aws-ap-southeast-1` Singapore or `aws-us-east-1`).
+2. **Copy the Pooled Connection String:** In your Neon dashboard under **Connection Details**, select **Pooled connection** (`-pooler` hostname) and copy the Postgres URI ending in `?sslmode=require` (for example: `postgresql://neondb_owner:...@ep-...-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`).
+3. **Configure Vercel Environment Variables:** Open your Vercel project → **Settings → Environment Variables** and add:
+   - `DATABASE_URL` = your Neon pooled connection string (`?sslmode=require`)
+   - `SESSION_SECRET` = a random string at least 32 characters long (e.g. run `openssl rand -hex 32`)
+4. **Redeploy (Auto-Bootstrap):** Trigger a redeploy in Vercel. On the first API request, `backend/src/app.js` automatically runs the schema migration (`users`, `reports` with `resolution_photo_url`, `report_verifications`, `report_status_updates`) and seeds the default `admin@ecoreport.in` and `citizen@ecoreport.in` accounts—no manual SQL execution needed.
+
+> **Local PostgreSQL:** You can also use the exact same `DATABASE_URL` variable in a local `.env` file (`cp .env.example .env`) to connect `npm run dev` to Neon or a local Postgres database.
 
 ---
 
@@ -75,7 +82,7 @@ To persist accounts and reports in PostgreSQL:
 This repository is pre-configured for zero-config Vercel deployment via `vercel.json` and `/api/index.js`:
 
 1. Import the repository into Vercel (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist`).
-2. Add environment variables if connecting PostgreSQL (`DATABASE_URL`, `SESSION_SECRET`). Without `DATABASE_URL`, the serverless API runs with cold-start-resilient signed session cookies and encrypted account persistence.
+2. Optionally add `DATABASE_URL` (see the **Neon Postgres Setup Guide** above) and `SESSION_SECRET` in Vercel Environment Variables. Without `DATABASE_URL`, the serverless API still starts immediately with zero-config encrypted cookies so login, signup, and demos always work.
 3. Deploy and test **Admin Login** (`admin@ecoreport.in` / `EcoAdmin@2026`) or **User Login** (`citizen@ecoreport.in` / `EcoCitizen@2026`).
 
 ---

@@ -16,6 +16,7 @@ const isProduction = process.env.NODE_ENV === 'production' || isVercel
 const SESSION_COOKIE = 'ecoreport.sid'
 const VAULT_COOKIE = 'ecoreport.acct'
 const REPS_COOKIE = 'ecoreport.reps'
+const VOTES_COOKIE = 'ecoreport.votes'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7
 
 const secretSource = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
@@ -153,10 +154,19 @@ CREATE TABLE IF NOT EXISTS reports (
   severity report_severity NOT NULL DEFAULT 'Medium',
   status report_status NOT NULL DEFAULT 'Pending',
   photo_url TEXT,
+  resolution_photo_url TEXT,
   observed_on DATE NOT NULL DEFAULT CURRENT_DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CHECK ((latitude IS NULL) = (longitude IS NULL))
+);
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS gmaps_url TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution_photo_url TEXT;
+CREATE TABLE IF NOT EXISTS report_verifications (
+  report_id UUID NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (report_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS report_status_updates (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -235,11 +245,13 @@ const mockReports = [
     longitude: 72.8295,
     severity: 'High',
     status: 'In Progress',
-    photo_url: null,
+    photo_url: '/issues/waste-dumping.png',
+    resolution_photo_url: null,
     observed_on: '2026-10-18',
     created_at: '2026-10-18T09:30:00Z',
     updated_at: '2026-10-19T08:00:00Z',
     submitter: 'Aarav S.',
+    verifications: ['mock-user-2', 'mock-user-3', 'mock-user-4'],
   },
   {
     id: 'mock-rep-1041',
@@ -253,29 +265,33 @@ const mockReports = [
     longitude: 72.9060,
     severity: 'Medium',
     status: 'Pending',
-    photo_url: null,
+    photo_url: '/issues/water-pollution.png',
+    resolution_photo_url: null,
     observed_on: '2026-10-17',
     created_at: '2026-10-17T12:10:00Z',
     updated_at: '2026-10-17T12:10:00Z',
     submitter: 'Mira P.',
+    verifications: ['mock-user-1', 'mock-user-5'],
   },
   {
     id: 'mock-rep-1040',
     report_code: 'ER-1040',
     user_id: 'mock-user-3',
     type: 'Trees',
-    description: 'Several young trees have been damaged beside the road.',
+    description: 'Several young trees were damaged beside the road and needed protective guards and replanting.',
     location: 'Hiranandani Gardens, Powai',
     gmaps_url: 'https://www.google.com/maps?q=19.1197,72.9050',
     latitude: 19.1197,
     longitude: 72.9050,
     severity: 'Low',
     status: 'Resolved',
-    photo_url: null,
+    photo_url: '/issues/tree-felling.png',
+    resolution_photo_url: '/issues/restored-canopy.jpg',
     observed_on: '2026-10-16',
     created_at: '2026-10-16T07:20:00Z',
     updated_at: '2026-10-18T15:00:00Z',
     submitter: 'Dev N.',
+    verifications: ['mock-user-1', 'mock-user-2', 'mock-user-4', 'mock-user-5'],
   },
   {
     id: 'mock-rep-1039',
@@ -289,11 +305,13 @@ const mockReports = [
     longitude: 72.8697,
     severity: 'High',
     status: 'In Progress',
-    photo_url: null,
+    photo_url: '/issues/air-pollution.png',
+    resolution_photo_url: null,
     observed_on: '2026-10-15',
     created_at: '2026-10-15T15:40:00Z',
     updated_at: '2026-10-16T09:00:00Z',
     submitter: 'Sana R.',
+    verifications: ['mock-user-1'],
   },
   {
     id: 'mock-rep-1038',
@@ -308,15 +326,19 @@ const mockReports = [
     severity: 'Medium',
     status: 'Pending',
     photo_url: null,
+    resolution_photo_url: null,
     observed_on: '2026-10-14',
     created_at: '2026-10-14T18:15:00Z',
     updated_at: '2026-10-14T18:15:00Z',
     submitter: 'Kabir M.',
+    verifications: [],
   },
 ]
 const mockUpdates = [
-  { id: 'up1', report_code: 'ER-1042', changed_by: 'EcoWatch', old_status: null, new_status: 'Pending', note: 'Report received and shared with the local team.', created_at: '2026-10-18T09:30:00Z' },
-  { id: 'up2', report_code: 'ER-1042', changed_by: 'EcoWatch team', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup has been scheduled.', created_at: '2026-10-19T08:00:00Z' },
+  { id: 'up1', report_code: 'ER-1042', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Report received and shared with the local team.', created_at: '2026-10-18T09:30:00Z' },
+  { id: 'up2', report_code: 'ER-1042', changed_by: 'Sanitation Unit', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup has been scheduled.', created_at: '2026-10-19T08:00:00Z' },
+  { id: 'up3', report_code: 'ER-1040', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Logged for urban forestry inspection.', created_at: '2026-10-16T07:20:00Z' },
+  { id: 'up4', report_code: 'ER-1040', changed_by: 'EcoReport Admin', old_status: 'Pending', new_status: 'Resolved', note: 'Saplings stabilized, protective tree guards installed, and after-care photo attached.', created_at: '2026-10-18T15:00:00Z' },
 ]
 let mockReportCounter = 1043
 
@@ -458,10 +480,21 @@ function saveCookieReport(req, res, row) {
   const compact = {
     ...row,
     photo_url: row.photo_url && row.photo_url.startsWith('data:') ? null : row.photo_url,
+    resolution_photo_url: row.resolution_photo_url && row.resolution_photo_url.startsWith('data:') ? null : row.resolution_photo_url,
   }
   const existing = getCookieReports(req).filter(r => r.report_code !== row.report_code)
   existing.unshift(compact)
   res.cookie(REPS_COOKIE, encryptVault(existing), cookieOptions(req, 1000 * 60 * 60 * 24 * 14))
+}
+
+function getCookieVotePairs(req) {
+  return decryptVault(req.cookies?.[VOTES_COOKIE]).filter(v => Array.isArray(v) && typeof v[0] === 'string')
+}
+
+function saveCookieVote(req, res, reportCode, verified) {
+  const existing = getCookieVotePairs(req).filter(v => v[0] !== reportCode)
+  existing.unshift([reportCode, verified ? 1 : 0])
+  res.cookie(VOTES_COOKIE, encryptVault(existing.slice(0, 20)), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
 }
 
 function mergedMockReports(req) {
@@ -470,9 +503,32 @@ function mergedMockReports(req) {
   for (const r of fromCookie) {
     const mem = byCode.get(r.report_code)
     if (!mem) byCode.set(r.report_code, r)
-    else if (new Date(r.updated_at).getTime() > new Date(mem.updated_at).getTime()) byCode.set(r.report_code, { ...mem, ...r, photo_url: mem.photo_url || r.photo_url })
+    else if (new Date(r.updated_at).getTime() > new Date(mem.updated_at).getTime()) {
+      byCode.set(r.report_code, {
+        ...mem,
+        ...r,
+        photo_url: mem.photo_url || r.photo_url,
+        resolution_photo_url: mem.resolution_photo_url || r.resolution_photo_url,
+        verifications: Array.isArray(r.verifications) ? r.verifications : mem.verifications,
+      })
+    }
   }
   return Array.from(byCode.values())
+}
+
+function mockRowWithVotes(row, req) {
+  const userId = req.authSession?.userId || null
+  const votes = new Set(Array.isArray(row.verifications) ? row.verifications : [])
+  const cookieVote = getCookieVotePairs(req).find(v => v[0] === row.report_code)
+  if (userId && cookieVote) {
+    if (cookieVote[1] === 1) votes.add(userId)
+    else votes.delete(userId)
+  }
+  return {
+    ...row,
+    verifications_count: votes.size,
+    verified_by_me: userId ? votes.has(userId) : false,
+  }
 }
 
 function setSessionCookie(req, res, user) {
@@ -518,13 +574,23 @@ function reportFromRow(row) {
   return {
     id: row.report_code, user_id: row.user_id, type: row.type, description: row.description,
     location: row.location, gmaps_url: row.gmaps_url, latitude: row.latitude, longitude: row.longitude, severity: row.severity,
-    status: row.status, photo_url: row.photo_url, created_at: row.created_at, updated_at: row.updated_at,
+    status: row.status, photo_url: row.photo_url, resolution_photo_url: row.resolution_photo_url || null,
+    verifications_count: Number(row.verifications_count || 0),
+    verified_by_me: Boolean(row.verified_by_me),
+    created_at: row.created_at, updated_at: row.updated_at,
     submitter: row.submitter,
   }
 }
-const reportSelect = `SELECT r.id, r.report_code, r.user_id, r.type, r.description, r.location, r.latitude, r.longitude,
-  r.gmaps_url, r.severity, r.status, r.photo_url, r.observed_on, r.created_at, r.updated_at, u.name AS submitter
-  FROM reports r JOIN users u ON u.id = r.user_id`
+function buildReportSelect(viewerUserId) {
+  return {
+    sql: `SELECT r.id, r.report_code, r.user_id, r.type, r.description, r.location, r.latitude, r.longitude,
+      r.gmaps_url, r.severity, r.status, r.photo_url, r.resolution_photo_url, r.observed_on, r.created_at, r.updated_at, u.name AS submitter,
+      (SELECT COUNT(*)::int FROM report_verifications rv WHERE rv.report_id = r.id) AS verifications_count,
+      ${viewerUserId ? 'EXISTS(SELECT 1 FROM report_verifications rv WHERE rv.report_id = r.id AND rv.user_id = $1)' : 'FALSE'} AS verified_by_me
+      FROM reports r JOIN users u ON u.id = r.user_id`,
+    baseParams: viewerUserId ? [viewerUserId] : [],
+  }
+}
 
 app.get('/api/health', async (_req, res) => {
   const hasPg = await ensureDbReady()
@@ -640,43 +706,81 @@ app.get('/api/auth/me', async (req, res) => {
   res.json({ user: publicUser(rows[0]) })
 })
 
-app.get('/api/reports', requireUser, async (req, res) => {
+app.get('/api/reports', async (req, res) => {
+  const viewerId = req.authSession?.userId || null
   const hasPg = await ensureDbReady()
   if (!hasPg) {
     const all = mergedMockReports(req)
-    const list = req.authSession.role === 'admin'
-      ? all
-      : all.filter(r => r.user_id === req.authSession.userId)
-    return res.json({ reports: [...list].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(reportFromRow) })
+    return res.json({
+      reports: [...all]
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .map(row => reportFromRow(mockRowWithVotes(row, req))),
+    })
   }
-  const where = req.authSession.role === 'admin' ? '' : ' WHERE r.user_id = $1'
-  const params = req.authSession.role === 'admin' ? [] : [req.authSession.userId]
-  const { rows } = await pool.query(`${reportSelect}${where} ORDER BY r.created_at DESC`, params)
+  const { sql, baseParams } = buildReportSelect(viewerId)
+  const { rows } = await pool.query(`${sql} ORDER BY r.created_at DESC`, baseParams)
   res.json({ reports: rows.map(reportFromRow) })
 })
 
-app.get('/api/reports/:id', requireUser, async (req, res) => {
+app.get('/api/reports/:id', async (req, res) => {
+  const viewerId = req.authSession?.userId || null
   const hasPg = await ensureDbReady()
   if (!hasPg) {
-    const row = mergedMockReports(req).find(r => r.report_code === req.params.id && (req.authSession.role === 'admin' || r.user_id === req.authSession.userId))
+    const row = mergedMockReports(req).find(r => r.report_code === req.params.id)
     if (!row) return res.status(404).json({ message: 'Report not found.' })
-    const report = reportFromRow(row)
+    const report = reportFromRow(mockRowWithVotes(row, req))
     report.updates = mockUpdates
       .filter(u => u.report_code === req.params.id)
       .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
     return res.json({ report })
   }
-  const access = req.authSession.role === 'admin' ? '' : ' AND r.user_id = $2'
-  const params = req.authSession.role === 'admin' ? [req.params.id] : [req.params.id, req.authSession.userId]
-  const { rows } = await pool.query(`${reportSelect} WHERE r.report_code = $1${access}`, params)
+  const { sql, baseParams } = buildReportSelect(viewerId)
+  const codeParamIdx = baseParams.length + 1
+  const { rows } = await pool.query(`${sql} WHERE r.report_code = $${codeParamIdx}`, [...baseParams, req.params.id])
   if (!rows[0]) return res.status(404).json({ message: 'Report not found.' })
   const report = reportFromRow(rows[0])
-  const history = await pool.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'EcoWatch team') AS changed_by,
+  const history = await pool.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'Field Team') AS changed_by,
     s.old_status, s.new_status, s.note, s.created_at FROM report_status_updates s
     JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
     WHERE r.report_code = $1 ORDER BY s.created_at ASC`, [req.params.id])
   report.updates = history.rows
   res.json({ report })
+})
+
+app.post('/api/reports/:id/verify', requireUser, async (req, res) => {
+  const userId = req.authSession.userId
+  const hasPg = await ensureDbReady()
+  if (!hasPg) {
+    let row = mockReports.find(r => r.report_code === req.params.id)
+    if (!row) {
+      row = getCookieReports(req).find(r => r.report_code === req.params.id)
+      if (row) mockReports.unshift(row)
+    }
+    if (!row) return res.status(404).json({ message: 'Report not found.' })
+    const current = mockRowWithVotes(row, req)
+    const nextVerified = !current.verified_by_me
+    const votes = new Set(Array.isArray(row.verifications) ? row.verifications : [])
+    if (nextVerified) votes.add(userId)
+    else votes.delete(userId)
+    row.verifications = Array.from(votes)
+    saveCookieVote(req, res, row.report_code, nextVerified)
+    return res.json({ report_id: row.report_code, verifications_count: votes.size, verified_by_me: nextVerified })
+  }
+
+  const target = await pool.query('SELECT id, report_code FROM reports WHERE report_code = $1', [req.params.id])
+  if (!target.rows[0]) return res.status(404).json({ message: 'Report not found.' })
+  const reportDbId = target.rows[0].id
+  const existing = await pool.query('SELECT 1 FROM report_verifications WHERE report_id = $1 AND user_id = $2', [reportDbId, userId])
+  let verifiedByMe = false
+  if (existing.rows[0]) {
+    await pool.query('DELETE FROM report_verifications WHERE report_id = $1 AND user_id = $2', [reportDbId, userId])
+    verifiedByMe = false
+  } else {
+    await pool.query('INSERT INTO report_verifications (report_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [reportDbId, userId])
+    verifiedByMe = true
+  }
+  const countRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM report_verifications WHERE report_id = $1', [reportDbId])
+  res.json({ report_id: target.rows[0].report_code, verifications_count: countRes.rows[0].cnt, verified_by_me: verifiedByMe })
 })
 
 app.get('/api/admin/users', requireUser, requireAdmin, async (req, res) => {
@@ -734,13 +838,16 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
       severity,
       status: 'Pending',
       photo_url: photoUrl,
+      resolution_photo_url: null,
       observed_on: observedOn,
       created_at: now,
       updated_at: now,
       submitter,
+      verifications: [req.authSession.userId],
     }
     mockReports.unshift(row)
     saveCookieReport(req, res, row)
+    saveCookieVote(req, res, reportCode, true)
     mockUpdates.push({
       id: randomUUID(),
       report_code: reportCode,
@@ -750,7 +857,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
       note: 'Report received by the EcoReport registry.',
       created_at: now,
     })
-    return res.status(201).json({ report: reportFromRow(row) })
+    return res.status(201).json({ report: reportFromRow(mockRowWithVotes(row, req)) })
   }
 
   const client = await pool.connect()
@@ -759,8 +866,10 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
     const { rows } = await client.query(`INSERT INTO reports (user_id, type, description, location, gmaps_url, latitude, longitude, severity, photo_url, observed_on)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, [req.authSession.userId, type, description.trim(), location.trim(), gmapsUrl.trim(), latitude, longitude, severity, photoUrl, observedOn])
     const reportDbId = rows[0].id
+    await client.query('INSERT INTO report_verifications (report_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [reportDbId, req.authSession.userId])
     await client.query('INSERT INTO report_status_updates (report_id, changed_by, old_status, new_status, note) VALUES ($1, $2, NULL, $3, $4)', [reportDbId, req.authSession.userId, 'Pending', 'Report received by the EcoReport registry.'])
-    const report = await client.query(`${reportSelect} WHERE r.id = $1`, [reportDbId])
+    const { sql, baseParams } = buildReportSelect(req.authSession.userId)
+    const report = await client.query(`${sql} WHERE r.id = $2`, [...baseParams, reportDbId])
     await client.query('COMMIT')
     res.status(201).json({ report: reportFromRow(report.rows[0]) })
   } catch (error) {
@@ -769,12 +878,20 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
   } finally { client.release() }
 })
 
-app.patch('/api/reports/:id/status', requireUser, requireAdmin, async (req, res) => {
+app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.single('resolution_photo'), async (req, res) => {
   const { status, note = '' } = req.body || {}
   if (!validStatuses.has(status) || typeof note !== 'string' || note.length > 500) {
     return res.status(400).json({ message: 'Choose a valid status and a note under 500 characters.' })
   }
   const trimmedNote = note.trim()
+  let resolutionPhotoUrl = null
+  if (req.file) {
+    if (isVercel && req.file.buffer) {
+      resolutionPhotoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
+    } else if (req.file.filename) {
+      resolutionPhotoUrl = `/uploads/${req.file.filename}`
+    }
+  }
   const hasPg = await ensureDbReady()
   if (!hasPg) {
     let row = mockReports.find(r => r.report_code === req.params.id)
@@ -783,18 +900,20 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, async (req, res)
       if (row) mockReports.unshift(row)
     }
     if (!row) return res.status(404).json({ message: 'Report not found.' })
-    if (row.status !== status || trimmedNote) {
+    if (resolutionPhotoUrl) row.resolution_photo_url = resolutionPhotoUrl
+    if (row.status !== status || trimmedNote || resolutionPhotoUrl) {
       const oldStatus = row.status
       row.status = status
       row.updated_at = new Date().toISOString()
       const changer = req.authSession.name || 'EcoReport Admin'
-      mockUpdates.push({ id: randomUUID(), report_code: row.report_code, changed_by: changer, old_status: oldStatus, new_status: status, note: trimmedNote || null, created_at: row.updated_at })
+      const defaultNote = resolutionPhotoUrl ? 'After-cleanup photo proof attached by administrator.' : null
+      mockUpdates.push({ id: randomUUID(), report_code: row.report_code, changed_by: changer, old_status: oldStatus, new_status: status, note: trimmedNote || defaultNote, created_at: row.updated_at })
     }
     saveCookieReport(req, res, row)
     const updates = mockUpdates
       .filter(u => u.report_code === row.report_code)
       .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
-    return res.json({ report: { ...reportFromRow(row), updates } })
+    return res.json({ report: { ...reportFromRow(mockRowWithVotes(row, req)), updates } })
   }
 
   const client = await pool.connect()
@@ -802,12 +921,14 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, async (req, res)
     await client.query('BEGIN')
     const current = await client.query('SELECT id, status FROM reports WHERE report_code = $1 FOR UPDATE', [req.params.id])
     if (!current.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Report not found.' }) }
-    if (current.rows[0].status !== status || trimmedNote) {
-      await client.query('UPDATE reports SET status = $1, updated_at = NOW() WHERE id = $2', [status, current.rows[0].id])
-      await client.query('INSERT INTO report_status_updates (report_id, changed_by, old_status, new_status, note) VALUES ($1, $2, $3, $4, $5)', [current.rows[0].id, req.authSession.userId, current.rows[0].status, status, trimmedNote || null])
+    if (current.rows[0].status !== status || trimmedNote || resolutionPhotoUrl) {
+      await client.query('UPDATE reports SET status = $1, resolution_photo_url = COALESCE($2, resolution_photo_url), updated_at = NOW() WHERE id = $3', [status, resolutionPhotoUrl, current.rows[0].id])
+      const defaultNote = resolutionPhotoUrl ? 'After-cleanup photo proof attached by administrator.' : null
+      await client.query('INSERT INTO report_status_updates (report_id, changed_by, old_status, new_status, note) VALUES ($1, $2, $3, $4, $5)', [current.rows[0].id, req.authSession.userId, current.rows[0].status, status, trimmedNote || defaultNote])
     }
-    const report = await client.query(`${reportSelect} WHERE r.id = $1`, [current.rows[0].id])
-    const history = await client.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'EcoWatch team') AS changed_by,
+    const { sql, baseParams } = buildReportSelect(req.authSession.userId)
+    const report = await client.query(`${sql} WHERE r.id = $2`, [...baseParams, current.rows[0].id])
+    const history = await client.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'Field Team') AS changed_by,
       s.old_status, s.new_status, s.note, s.created_at FROM report_status_updates s
       JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
       WHERE r.id = $1 ORDER BY s.created_at ASC`, [current.rows[0].id])

@@ -9,14 +9,15 @@ import {
 import 'leaflet/dist/leaflet.css'
 import './map.css'
 import {
-  Activity, AlertCircle, ArrowRight, ArrowUpRight, BarChart3, Bell, Check, CheckCircle2, ChevronDown, ChevronRight,
+  Activity, AlertCircle, ArrowRight, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Camera, Check, CheckCircle2, ChevronDown, ChevronRight,
   CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, KeyRound, Leaf, LogIn, LogOut, MapPin, Menu,
-  Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, Sprout, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
+  Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, Sprout, ThumbsUp, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
 } from 'lucide-react'
 import heroCityImg from './assets/images/hero_green_city_1797499401092.jpg'
 import civicInspectionImg from './assets/images/civic_field_inspection_1797499401124.jpg'
 import waterfrontImg from './assets/images/urban_waterfront_park_1797499399155.jpg'
 import { api, apiConfigured, ApiError, mediaUrl } from './api'
+import { applyOptimisticVerification, filterCommunityReports, hasBeforeAfterProof, type CommunitySort } from './community'
 import {
   formatAddress, forwardGeocode, getCurrentLocation, isValidCoordinates, mapsUrl,
   parseCoordinatesFromGoogleMapsUrl, reverseGeocode,
@@ -44,11 +45,11 @@ const topNav: { label: string; view: View }[] = [
 ]
 
 const sampleReports: Report[] = [
-  { id: 'ER-1042', user_id: 'u1', type: 'Waste', description: 'Overflowing bins near the park entrance need attention.', location: 'Carter Road, Bandra West', latitude: 19.0596, longitude: 72.8295, severity: 'High', status: 'In Progress', photo_url: null, created_at: '2026-10-18T09:30:00Z', updated_at: '2026-10-19T08:00:00Z', submitter: 'Aarav S.', updates: [{ id: 'up1', report_id: 'ER-1042', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Report received and logged for local review.', created_at: '2026-10-18T09:30:00Z' }, { id: 'up2', report_id: 'ER-1042', changed_by: 'Sanitation Unit', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup crew has been scheduled.', created_at: '2026-10-19T08:00:00Z' }] },
-  { id: 'ER-1041', user_id: 'u2', type: 'Water', description: 'A leaking public tap is leaving water pooled on the footpath.', location: 'Lake Road, Powai', latitude: 19.1176, longitude: 72.9060, severity: 'Medium', status: 'Pending', photo_url: null, created_at: '2026-10-17T12:10:00Z', updated_at: '2026-10-17T12:10:00Z', submitter: 'Mira P.' },
-  { id: 'ER-1040', user_id: 'u3', type: 'Trees', description: 'Several young trees have been damaged beside the road.', location: 'Hiranandani Gardens, Powai', latitude: 19.1197, longitude: 72.9050, severity: 'Low', status: 'Resolved', photo_url: null, created_at: '2026-10-16T07:20:00Z', updated_at: '2026-10-18T15:00:00Z', submitter: 'Dev N.' },
-  { id: 'ER-1039', user_id: 'u4', type: 'Air', description: 'Heavy smoke and dust are affecting nearby homes in the evening.', location: 'Andheri East', latitude: 19.1136, longitude: 72.8697, severity: 'High', status: 'In Progress', photo_url: null, created_at: '2026-10-15T15:40:00Z', updated_at: '2026-10-16T09:00:00Z', submitter: 'Sana R.' },
-  { id: 'ER-1038', user_id: 'u5', type: 'Noise', description: 'Repeated late-night construction noise is disturbing residents.', location: 'Vashi, Navi Mumbai', latitude: 19.0771, longitude: 72.9980, severity: 'Medium', status: 'Pending', photo_url: null, created_at: '2026-10-14T18:15:00Z', updated_at: '2026-10-14T18:15:00Z', submitter: 'Kabir M.' },
+  { id: 'ER-1042', user_id: 'mock-user-1', type: 'Waste', description: 'Overflowing bins near the park entrance need attention.', location: 'Carter Road, Bandra West', gmaps_url: 'https://www.google.com/maps?q=19.0596,72.8295', latitude: 19.0596, longitude: 72.8295, severity: 'High', status: 'In Progress', photo_url: '/issues/waste-dumping.png', resolution_photo_url: null, verifications_count: 3, verified_by_me: false, created_at: '2026-10-18T09:30:00Z', updated_at: '2026-10-19T08:00:00Z', submitter: 'Aarav S.', updates: [{ id: 'up1', report_id: 'ER-1042', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Report received and logged for local review.', created_at: '2026-10-18T09:30:00Z' }, { id: 'up2', report_id: 'ER-1042', changed_by: 'Sanitation Unit', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup crew has been scheduled.', created_at: '2026-10-19T08:00:00Z' }] },
+  { id: 'ER-1041', user_id: 'mock-user-2', type: 'Water', description: 'A leaking public tap is leaving water pooled on the footpath.', location: 'Lake Road, Powai', gmaps_url: 'https://www.google.com/maps?q=19.1176,72.9060', latitude: 19.1176, longitude: 72.9060, severity: 'Medium', status: 'Pending', photo_url: '/issues/water-pollution.png', resolution_photo_url: null, verifications_count: 2, verified_by_me: false, created_at: '2026-10-17T12:10:00Z', updated_at: '2026-10-17T12:10:00Z', submitter: 'Mira P.' },
+  { id: 'ER-1040', user_id: 'mock-user-3', type: 'Trees', description: 'Several young trees were damaged beside the road and needed protective guards and replanting.', location: 'Hiranandani Gardens, Powai', gmaps_url: 'https://www.google.com/maps?q=19.1197,72.9050', latitude: 19.1197, longitude: 72.9050, severity: 'Low', status: 'Resolved', photo_url: '/issues/tree-felling.png', resolution_photo_url: '/issues/restored-canopy.jpg', verifications_count: 4, verified_by_me: false, created_at: '2026-10-16T07:20:00Z', updated_at: '2026-10-18T15:00:00Z', submitter: 'Dev N.', updates: [{ id: 'up3', report_id: 'ER-1040', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Logged for urban forestry inspection.', created_at: '2026-10-16T07:20:00Z' }, { id: 'up4', report_id: 'ER-1040', changed_by: 'EcoReport Admin', old_status: 'Pending', new_status: 'Resolved', note: 'Saplings stabilized, protective tree guards installed, and after-care photo attached.', created_at: '2026-10-18T15:00:00Z' }] },
+  { id: 'ER-1039', user_id: 'mock-user-4', type: 'Air', description: 'Heavy smoke and dust are affecting nearby homes in the evening.', location: 'Andheri East', gmaps_url: 'https://www.google.com/maps?q=19.1136,72.8697', latitude: 19.1136, longitude: 72.8697, severity: 'High', status: 'In Progress', photo_url: '/issues/air-pollution.png', resolution_photo_url: null, verifications_count: 1, verified_by_me: false, created_at: '2026-10-15T15:40:00Z', updated_at: '2026-10-16T09:00:00Z', submitter: 'Sana R.' },
+  { id: 'ER-1038', user_id: 'mock-user-5', type: 'Noise', description: 'Repeated late-night construction noise is disturbing residents.', location: 'Vashi, Navi Mumbai', gmaps_url: 'https://www.google.com/maps?q=19.0771,72.9980', latitude: 19.0771, longitude: 72.9980, severity: 'Medium', status: 'Pending', photo_url: null, resolution_photo_url: null, verifications_count: 0, verified_by_me: false, created_at: '2026-10-14T18:15:00Z', updated_at: '2026-10-14T18:15:00Z', submitter: 'Kabir M.' },
 ]
 
 const issueTypes = ['Waste', 'Water', 'Air', 'Noise', 'Trees', 'Drainage', 'Other']
@@ -222,15 +223,17 @@ export default function App() {
   const [search, setSearch] = useState('')
   const [filterStatus, setFilterStatus] = useState('All')
   const [filterType, setFilterType] = useState('All issues')
+  const [feedScope, setFeedScope] = useState<'all' | 'mine'>('all')
+  const [sortBy, setSortBy] = useState<CommunitySort>('recent')
   const [loading, setLoading] = useState(false)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const [formKey, setFormKey] = useState(0)
 
-  async function refreshReports(currentUser: User) {
+  async function refreshReports(currentUser: User | null) {
     const { reports: data } = await api.reports()
     setReports(data)
     setApiNotice('')
-    if (currentUser.role === 'admin') {
+    if (currentUser?.role === 'admin') {
       const { users } = await api.adminUsers()
       setAdminUsers(users)
     } else {
@@ -241,12 +244,12 @@ export default function App() {
   useEffect(() => {
     if (!apiConfigured) return
     api.me().then(({ user: current }) => { setUser(current) }).catch(() => {
-      // Unauthenticated visitors browse public sample data until signing in.
+      // Unauthenticated visitors browse public community reports until signing in.
     })
   }, [])
 
   useEffect(() => {
-    if (!apiConfigured || !user) return
+    if (!apiConfigured) return
     let active = true
     const refresh = () => refreshReports(user).catch((err: ApiError) => {
       if (active) setApiNotice(err.message)
@@ -275,11 +278,25 @@ export default function App() {
     resolved: reports.filter(r => r.status === 'Resolved').length,
   }), [reports])
 
-  const filtered = useMemo(() => reports.filter(r =>
-    (filterStatus === 'All' || r.status === filterStatus) &&
-    (filterType === 'All issues' || r.type === filterType) &&
-    `${r.type} ${r.location} ${r.id} ${r.submitter || ''}`.toLowerCase().includes(search.toLowerCase())
-  ), [reports, filterStatus, filterType, search])
+  const myReports = useMemo(() => (
+    user ? reports.filter(r => r.user_id === user.id) : reports
+  ), [reports, user])
+
+  const myStats = useMemo(() => ({
+    total: myReports.length,
+    pending: myReports.filter(r => r.status === 'Pending').length,
+    progress: myReports.filter(r => r.status === 'In Progress').length,
+    resolved: myReports.filter(r => r.status === 'Resolved').length,
+  }), [myReports])
+
+  const filtered = useMemo(() => filterCommunityReports(reports, {
+    search,
+    status: filterStatus,
+    issueType: filterType,
+    onlyMine: Boolean(user && feedScope === 'mine'),
+    userId: user?.id,
+    sortBy,
+  }), [reports, search, filterStatus, filterType, user, feedScope, sortBy])
 
   function go(next: View) {
     setView(next)
@@ -311,8 +328,15 @@ export default function App() {
     }
   }
   async function logout() {
-    try { await api.logout(); setUser(null); setReports(sampleReports); setAdminUsers([]); setToast('You are logged out.') }
-    catch (e) { setToast(e instanceof Error ? e.message : 'Could not log out.') }
+    try {
+      await api.logout()
+      setUser(null)
+      setFeedScope('all')
+      setAdminUsers([])
+      setToast('You are logged out.')
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : 'Could not log out.')
+    }
   }
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -353,13 +377,45 @@ export default function App() {
       setDetail(current => current?.id === report.id ? report : current)
     }
   }
-  async function setStatus(report: Report, status: ReportStatus, note = 'Status updated by review team.') {
+  async function toggleVerify(report: Report) {
+    if (!user) {
+      openAuth('user-login')
+      setToast('Sign in to verify neighborhood reports.')
+      return
+    }
+    const previous = reports
+    const optimisticList = applyOptimisticVerification(reports, report.id)
+    const optimisticTarget = optimisticList.find(r => r.id === report.id)
+    setReports(optimisticList)
+    if (detail?.id === report.id && optimisticTarget) {
+      setDetail(optimisticTarget)
+    }
+    try {
+      const res = await api.verifyReport(report.id)
+      setReports(current => current.map(item => item.id === report.id ? {
+        ...item,
+        verifications_count: res.verifications_count,
+        verified_by_me: res.verified_by_me,
+      } : item))
+      setDetail(current => current?.id === report.id ? {
+        ...current,
+        verifications_count: res.verifications_count,
+        verified_by_me: res.verified_by_me,
+      } : current)
+      setToast(res.verified_by_me ? `Verified ${report.id} with neighbors.` : `Verification removed on ${report.id}.`)
+    } catch (e) {
+      setReports(previous)
+      if (detail?.id === report.id) setDetail(report)
+      setToast(e instanceof Error ? e.message : 'Could not update verification.')
+    }
+  }
+  async function setStatus(report: Report, status: ReportStatus, note = 'Status updated by review team.', resolutionPhoto?: File | null) {
     if (!user || user.role !== 'admin') return
     try {
-      const { report: updated } = await api.updateStatus(report.id, status, note)
+      const { report: updated } = await api.updateStatus(report.id, status, note, resolutionPhoto)
       setReports(rs => rs.map(r => r.id === updated.id ? updated : r))
       setDetail(updated)
-      setToast('Report status updated.')
+      setToast(resolutionPhoto ? 'Status and cleanup proof saved.' : 'Report status updated.')
     } catch (e) {
       setToast(e instanceof Error ? e.message : 'Could not update status.')
     }
@@ -433,21 +489,37 @@ export default function App() {
 
         <main className="main-content">
           {apiNotice && <div className="notice"><CloudSun size={17} /> {apiNotice}</div>}
-          <AnimatePresence mode="wait">
-            <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
-              {view === 'Home' && <Home reports={reports} stats={stats} onNavigate={go} onOpenReport={openReport} />}
-              {view === 'Dashboard' && (user?.role === 'admin'
-                ? <AdminDashboard reports={reports} stats={stats} users={adminUsers} onNavigate={go} onOpenReport={openReport} onStatus={setStatus} />
-                : <Dashboard reports={reports} stats={stats} onNavigate={go} onOpenReport={openReport} />)}
-              {view === 'Report an Issue' && <ReportForm key={formKey} user={user} onSubmit={submitReport} onLogin={() => openAuth('user-login')} busy={loading} />}
-              {view === 'Reports' && <ReportsView reports={filtered} search={search} setSearch={setSearch} status={filterStatus} setStatus={setFilterStatus} issueType={filterType} setIssueType={setFilterType} onOpen={openReport} onCreate={() => go('Report an Issue')} />}
-              {view === 'Map' && <MapView reports={filtered} issueType={filterType} setIssueType={setFilterType} status={filterStatus} setStatus={setFilterStatus} onOpen={openReport} />}
-              {view === 'Analytics' && <Analytics reports={reports} stats={stats} />}
-              {view === 'Notifications' && <NotificationsView reports={reports} />}
-              {view === 'About EcoReport' && <SdgPage />}
-              {view === 'SDG Goals' && <SdgPage />}
-            </motion.div>
-          </AnimatePresence>
+          <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+            {view === 'Home' && <Home reports={reports} stats={stats} onNavigate={go} onOpenReport={openReport} />}
+            {view === 'Dashboard' && (user?.role === 'admin'
+              ? <AdminDashboard reports={reports} stats={stats} users={adminUsers} onNavigate={go} onOpenReport={openReport} onStatus={setStatus} />
+              : <Dashboard reports={myReports} stats={myStats} onNavigate={go} onOpenReport={openReport} isPersonal={Boolean(user)} />)}
+            {view === 'Report an Issue' && <ReportForm key={formKey} user={user} onSubmit={submitReport} onLogin={() => openAuth('user-login')} busy={loading} />}
+            {view === 'Reports' && (
+              <ReportsView
+                reports={filtered}
+                user={user}
+                search={search}
+                setSearch={setSearch}
+                status={filterStatus}
+                setStatus={setFilterStatus}
+                issueType={filterType}
+                setIssueType={setFilterType}
+                feedScope={feedScope}
+                setFeedScope={setFeedScope}
+                sortBy={sortBy}
+                setSortBy={setSortBy}
+                onVerify={toggleVerify}
+                onOpen={openReport}
+                onCreate={() => go('Report an Issue')}
+              />
+            )}
+            {view === 'Map' && <MapView reports={filtered} issueType={filterType} setIssueType={setFilterType} status={filterStatus} setStatus={setFilterStatus} onOpen={openReport} />}
+            {view === 'Analytics' && <Analytics reports={reports} stats={stats} />}
+            {view === 'Notifications' && <NotificationsView reports={reports} />}
+            {view === 'About EcoReport' && <SdgPage />}
+            {view === 'SDG Goals' && <SdgPage />}
+          </motion.div>
         </main>
       </div>
 
@@ -474,8 +546,9 @@ export default function App() {
           <ReportModal
             report={detail}
             canModerate={user?.role === 'admin'}
+            onVerify={toggleVerify}
             onClose={() => setDetail(null)}
-            onStatus={(s, note) => setStatus(detail, s, note)}
+            onStatus={(s, note, photo) => setStatus(detail, s, note, photo)}
           />
         )}
       </AnimatePresence>
@@ -716,11 +789,12 @@ function Step({ number, icon: Icon, title, text }: { number: string; icon: Lucid
   )
 }
 
-function Dashboard({ reports, stats, onNavigate, onOpenReport }: {
+function Dashboard({ reports, stats, onNavigate, onOpenReport, isPersonal }: {
   reports: Report[]
   stats: { total: number; pending: number; progress: number; resolved: number }
   onNavigate: (v: View) => void
   onOpenReport: (r: Report) => void
+  isPersonal: boolean
 }) {
   const rate = stats.total ? Math.round(stats.resolved / stats.total * 100) : 0
   const statusData = [
@@ -731,10 +805,15 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport }: {
   return (
     <div className="page-wrap">
       <PageTitle
-        eyebrow="Overview"
-        title="Dashboard"
-        text="Summary of submitted environmental reports and resolution progress."
-        action={<button className="button button-dark" onClick={() => onNavigate('Report an Issue')}><Plus size={16} /> New Report</button>}
+        eyebrow={isPersonal ? 'Personal Activity' : 'Overview'}
+        title={isPersonal ? 'My Dashboard' : 'Dashboard'}
+        text={isPersonal ? 'Summary of environmental reports you have submitted and their resolution status.' : 'Summary of submitted neighborhood reports and resolution progress.'}
+        action={
+          <div className="admin-head-actions">
+            <button className="button button-plain" onClick={() => onNavigate('Reports')}><Users size={16} /> Community Feed</button>
+            <button className="button button-dark" onClick={() => onNavigate('Report an Issue')}><Plus size={16} /> New Report</button>
+          </div>
+        }
       />
       <div className="stat-grid">
         <StatTile label="Total Reports" value={stats.total} icon={FileText} tone="green" />
@@ -745,10 +824,17 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport }: {
       <div className="dashboard-grid">
         <section className="panel recent-panel">
           <div className="panel-head">
-            <div><span className="eyebrow">Recent Submissions</span><h2>Latest reports</h2></div>
-            <button className="link-button" onClick={() => onNavigate('Reports')}>See all <ArrowRight size={14} /></button>
+            <div><span className="eyebrow">{isPersonal ? 'Your Submissions' : 'Recent Submissions'}</span><h2>Latest reports</h2></div>
+            <button className="link-button" onClick={() => onNavigate('Reports')}>Community feed <ArrowRight size={14} /></button>
           </div>
-          {reports.slice(0, 4).map(r => <ReportRow key={r.id} report={r} onClick={() => onOpenReport(r)} />)}
+          {reports.length ? reports.slice(0, 4).map(r => <ReportRow key={r.id} report={r} onClick={() => onOpenReport(r)} />) : (
+            <div className="empty-state">
+              <span><FileText size={20} /></span>
+              <b>No personal reports yet</b>
+              <p>Submit a neighborhood issue or browse verified community reports.</p>
+              <button className="link-button" onClick={() => onNavigate('Reports')}>Browse community feed <ArrowRight size={14} /></button>
+            </div>
+          )}
         </section>
         <section className="panel impact-panel">
           <div className="panel-head">
@@ -805,7 +891,7 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
   users: AdminUser[]
   onNavigate: (v: View) => void
   onOpenReport: (r: Report) => void
-  onStatus: (report: Report, status: ReportStatus, note?: string) => void
+  onStatus: (report: Report, status: ReportStatus, note?: string, resolutionPhoto?: File | null) => Promise<void> | void
 }) {
   const [queueStatus, setQueueStatus] = useState<'All' | ReportStatus>('All')
   const [queueSeverity, setQueueSeverity] = useState<'All' | 'High' | 'Medium' | 'Low'>('All')
@@ -816,12 +902,14 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
   const resolutionRate = stats.total ? Math.round((stats.resolved / stats.total) * 100) : 0
 
   function exportCsv() {
-    const header = ['Report ID', 'Type', 'Severity', 'Status', 'Location', 'Submitter', 'Created At']
+    const header = ['Report ID', 'Type', 'Severity', 'Status', 'Verifications', 'Proof Attached', 'Location', 'Submitter', 'Created At']
     const rows = queueReports.map(r => [
       r.id,
       r.type,
       r.severity,
       r.status,
+      r.verifications_count ?? 0,
+      r.resolution_photo_url ? 'Yes' : 'No',
       r.location,
       r.submitter || 'Community member',
       r.created_at,
@@ -843,7 +931,7 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
       <PageTitle
         eyebrow="Administrator Governance"
         title="Operations Console"
-        text="Triage citizen submissions across all neighborhoods, dispatch status transitions with audit notes, export registry logs, and oversee registered accounts."
+        text="Triage citizen submissions across all neighborhoods, attach before-and-after cleanup proof photos, export registry logs, and oversee registered accounts."
         action={
           <div className="admin-head-actions">
             <button className="button button-plain" onClick={exportCsv}><Download size={16} /> Export CSV</button>
@@ -855,7 +943,7 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
       <div className="admin-capabilities panel">
         <div className="admin-cap-head">
           <ShieldCheck size={17} />
-          <span><b>Administrator Access Active</b> — You can moderate all community submissions, add official resolution notes, inspect national analytics, and audit registered accounts.</span>
+          <span><b>Administrator Access Active</b> — You can triage all community reports, attach after-cleanup resolution photos, add official audit notes, and oversee registered accounts.</span>
         </div>
         <div className="admin-progress-row">
           <span className="tabular-nums">Resolution progress: <b>{resolutionRate}%</b> ({stats.resolved} of {stats.total} closed)</span>
@@ -907,12 +995,15 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
               <button className="admin-report-main" onClick={() => onOpenReport(report)}>
                 <span className={`issue-symbol issue-${report.type.toLowerCase()}`}><IssueGlyph type={report.type} /></span>
                 <span>
-                  <b>{report.type} concern · <span className={`sev-label sev-${report.severity.toLowerCase()}`}>{report.severity}</span></b>
-                  <small>{report.id} · {report.submitter || 'Community member'} · {report.location}</small>
+                  <b>
+                    {report.type} concern · <span className={`sev-label sev-${report.severity.toLowerCase()}`}>{report.severity}</span>
+                    {report.resolution_photo_url && <span className="proof-tag"> · Proof attached</span>}
+                  </b>
+                  <small className="tabular-nums">{report.id} · {report.submitter || 'Community member'} · {report.verifications_count ?? 0} neighbor verifications · {report.location}</small>
                 </span>
               </button>
               <div className="admin-row-controls">
-                <button className="text-button" onClick={() => onOpenReport(report)}>Add note</button>
+                <button className="text-button" onClick={() => onOpenReport(report)}>Add proof / note</button>
                 <select aria-label={`Update status for ${report.id}`} value={report.status} onChange={event => onStatus(report, event.target.value as ReportStatus)}>
                   <option>Pending</option>
                   <option>In Progress</option>
@@ -949,8 +1040,14 @@ function ReportRow({ report, onClick }: { report: Report; onClick: () => void })
     <button className="report-row" onClick={onClick}>
       <span className={`issue-symbol issue-${report.type.toLowerCase()}`}><IssueGlyph type={report.type} /></span>
       <span className="report-row-main">
-        <b>{report.type} concern <small className="tabular-nums">· {report.id}</small></b>
+        <b>
+          {report.type} concern <small className="tabular-nums">· {report.id}</small>
+          {report.resolution_photo_url && <small className="proof-tag"> · Before &amp; After</small>}
+        </b>
         <span><MapPin size={13} /> {report.location}</span>
+      </span>
+      <span className="row-verify-chip tabular-nums" title="Neighbor verifications">
+        <ThumbsUp size={12} /> {report.verifications_count ?? 0}
       </span>
       <StatusLabel status={report.status} />
       <span className="row-date tabular-nums">{readableDate(report.created_at)}</span>
@@ -993,6 +1090,11 @@ function PickerEvents({ coordinates, onPick }: {
 }) {
   const map = useMap()
   useEffect(() => {
+    const timer = window.setTimeout(() => map.invalidateSize(), 200)
+    return () => window.clearTimeout(timer)
+  }, [map])
+
+  useEffect(() => {
     if (coordinates) {
       map.setView([coordinates.latitude, coordinates.longitude], Math.max(map.getZoom(), 14), { animate: true })
     }
@@ -1024,7 +1126,12 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
   const [locationState, setLocationState] = useState<'idle' | 'detecting' | 'found' | 'error'>('idle')
   const [locationMessage, setLocationMessage] = useState('')
 
-  async function applyCoordinates(found: { latitude: number; longitude: number }, shouldReverseGeocode = true, statusText?: string) {
+  async function applyCoordinates(
+    found: { latitude: number; longitude: number },
+    shouldReverseGeocode = true,
+    statusText?: string,
+    overwriteLocation = true,
+  ) {
     setCoordinates(found)
     setLatInput(found.latitude.toFixed(6))
     setLngInput(found.longitude.toFixed(6))
@@ -1034,8 +1141,13 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
     if (shouldReverseGeocode) {
       try {
         const address = await reverseGeocode(found)
-        const formatted = formatAddress(address.address, address.displayName || `${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}`)
-        setLocation(formatted)
+        const hasSpecificPlace = Object.keys(address.address).some(key => key !== 'country' && key !== 'country_code')
+        const formatted = hasSpecificPlace
+          ? formatAddress(address.address, address.displayName || `${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}`)
+          : ''
+        if (formatted) {
+          setLocation(prev => (overwriteLocation || !prev.trim()) ? formatted : prev)
+        }
       } catch {
         setLocation(prev => prev || `${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}`)
       }
@@ -1047,7 +1159,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
     setLocationMessage('Detecting your current GPS position…')
     try {
       const found = await getCurrentLocation()
-      await applyCoordinates(found, true, `Device GPS captured (${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}).`)
+      await applyCoordinates(found, true, `Device GPS captured (${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}).`, true)
     } catch (error) {
       setLocationState('error')
       setLocationMessage(error instanceof Error ? error.message : 'Unable to fetch your location. Click the map or enter coordinates manually.')
@@ -1171,7 +1283,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
 
             <LocationPickerMap
               coordinates={coordinates}
-              onPick={picked => void applyCoordinates(picked, true)}
+              onPick={picked => void applyCoordinates(picked, true, undefined, false)}
             />
 
             <div className="gps-coord-grid">
@@ -1226,25 +1338,43 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
   )
 }
 
-function ReportsView({ reports, search, setSearch, status, setStatus, issueType, setIssueType, onOpen, onCreate }: {
+function ReportsView({ reports, user, search, setSearch, status, setStatus, issueType, setIssueType, feedScope, setFeedScope, sortBy, setSortBy, onVerify, onOpen, onCreate }: {
   reports: Report[]
+  user: User | null
   search: string
   setSearch: (s: string) => void
   status: string
   setStatus: (s: string) => void
   issueType: string
   setIssueType: (s: string) => void
+  feedScope: 'all' | 'mine'
+  setFeedScope: (scope: 'all' | 'mine') => void
+  sortBy: CommunitySort
+  setSortBy: (sort: CommunitySort) => void
+  onVerify: (r: Report) => void
   onOpen: (r: Report) => void
   onCreate: () => void
 }) {
   return (
     <div className="page-wrap">
       <PageTitle
-        eyebrow="Registry"
+        eyebrow="Neighborhood Feed"
         title="Community reports"
-        text="Search and filter environmental issues logged across neighborhoods."
+        text="Explore all neighborhood environmental issues, verify reports near you, and inspect before-and-after cleanup outcomes."
         action={<button className="button button-dark" onClick={onCreate}><Plus size={16} /> New Report</button>}
       />
+      <div className="feed-controls">
+        {user && (
+          <div className="scope-tabs" role="tablist" aria-label="Report visibility scope">
+            <button type="button" role="tab" aria-selected={feedScope === 'all'} className={feedScope === 'all' ? 'active' : ''} onClick={() => setFeedScope('all')}>
+              All Neighborhood Reports
+            </button>
+            <button type="button" role="tab" aria-selected={feedScope === 'mine'} className={feedScope === 'mine' ? 'active' : ''} onClick={() => setFeedScope('mine')}>
+              My Reports
+            </button>
+          </div>
+        )}
+      </div>
       <div className="toolbar panel">
         <div className="search-box">
           <Search size={17} />
@@ -1263,32 +1393,63 @@ function ReportsView({ reports, search, setSearch, status, setStatus, issueType,
             {issueTypes.map(t => <option key={t}>{t}</option>)}
           </select>
         </label>
+        <label className="select-filter">
+          <ArrowUpDown size={15} />
+          <select value={sortBy} onChange={e => setSortBy(e.target.value as CommunitySort)} aria-label="Sort community reports">
+            <option value="recent">Most Recent</option>
+            <option value="verified">Most Verified</option>
+          </select>
+        </label>
       </div>
       <div className="results-meta">
-        <span className="tabular-nums"><b>{reports.length}</b> {reports.length === 1 ? 'report' : 'reports'} matching filters</span>
-        <span>Verified civic log</span>
+        <span className="tabular-nums"><b>{reports.length}</b> {reports.length === 1 ? 'report' : 'reports'} in feed</span>
+        <span>Public civic verification feed</span>
       </div>
       <div className="reports-table panel">
-        <div className="table-header"><span>Issue</span><span>Location</span><span>Severity</span><span>Status</span><span>Date</span><span /></div>
+        <div className="table-header"><span>Issue</span><span>Location</span><span>Verify</span><span>Status</span><span>Date</span><span /></div>
         {reports.map(r => (
-          <button className="table-row" key={r.id} onClick={() => onOpen(r)}>
+          <div
+            className="table-row"
+            key={r.id}
+            role="button"
+            tabIndex={0}
+            onClick={() => onOpen(r)}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(r) } }}
+          >
             <span className="table-issue">
               <span className={`issue-symbol issue-${r.type.toLowerCase()}`}><IssueGlyph type={r.type} /></span>
-              <span><b>{r.type} concern</b><small className="tabular-nums">{r.id} · {r.submitter || 'Community member'}</small></span>
+              <span>
+                <b>
+                  {r.type} concern
+                  {r.resolution_photo_url && <span className="proof-tag"> · Before &amp; After</span>}
+                </b>
+                <small className="tabular-nums">{r.id} · {r.submitter || 'Community member'} · <span className={`sev-label sev-${r.severity.toLowerCase()}`}>{r.severity}</span></small>
+              </span>
             </span>
             <span className="table-location"><MapPin size={14} />{r.location}</span>
-            <span><span className={`sev-label sev-${r.severity.toLowerCase()}`}>{r.severity}</span></span>
+            <span>
+              <button
+                type="button"
+                className={`verify-pill ${r.verified_by_me ? 'active' : ''}`}
+                onClick={e => { e.stopPropagation(); onVerify(r) }}
+                aria-label={r.verified_by_me ? `Remove verification on ${r.id}` : `Verify ${r.id}`}
+                aria-pressed={Boolean(r.verified_by_me)}
+              >
+                <ThumbsUp size={13} />
+                <span className="tabular-nums">{r.verifications_count ?? 0}</span>
+              </button>
+            </span>
             <span><StatusLabel status={r.status} /></span>
             <span className="table-date tabular-nums">{readableDate(r.created_at)}</span>
             <ChevronRight size={16} className="row-arrow" />
-          </button>
+          </div>
         ))}
         {reports.length === 0 && (
           <div className="empty-state">
             <span><Search size={20} /></span>
             <b>No reports match those filters</b>
-            <p>Try adjusting your search query or resetting status filters.</p>
-            <button className="link-button" onClick={() => { setSearch(''); setStatus('All'); setIssueType('All issues') }}>Clear filters <X size={14} /></button>
+            <p>Try adjusting your search query, switching feed scope, or resetting status filters.</p>
+            <button className="link-button" onClick={() => { setSearch(''); setStatus('All'); setIssueType('All issues'); setFeedScope('all') }}>Clear filters <X size={14} /></button>
           </div>
         )}
       </div>
@@ -1765,20 +1926,41 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
   )
 }
 
-function ReportModal({ report, canModerate, onClose, onStatus }: {
+function ReportModal({ report, canModerate, onVerify, onClose, onStatus }: {
   report: Report
   canModerate: boolean
+  onVerify: (r: Report) => void
   onClose: () => void
-  onStatus: (s: ReportStatus, note?: string) => void
+  onStatus: (s: ReportStatus, note?: string, resolutionPhoto?: File | null) => Promise<void> | void
 }) {
   const [nextStatus, setNextStatus] = useState<ReportStatus>(report.status)
   const [note, setNote] = useState('')
+  const [resolutionPhoto, setResolutionPhoto] = useState<File | null>(null)
+  const [saving, setSaving] = useState(false)
   useEffect(() => {
     setNextStatus(report.status)
     setNote('')
-  }, [report.id, report.status])
+    setResolutionPhoto(null)
+  }, [report.id, report.status, report.updated_at])
 
+  const proof = hasBeforeAfterProof(report)
+  const verificationCount = report.verifications_count ?? 0
   const updates = report.updates || [{ id: 'created', report_id: report.id, changed_by: report.submitter || 'Community member', old_status: null, new_status: 'Pending' as ReportStatus, note: 'Report logged in the community registry.', created_at: report.created_at }]
+
+  async function saveUpdate() {
+    setSaving(true)
+    try {
+      const defaultNote = resolutionPhoto
+        ? 'Cleanup verification photo attached by administrator.'
+        : 'Status updated by administrator.'
+      await onStatus(nextStatus, note.trim() || defaultNote, resolutionPhoto)
+      setNote('')
+      setResolutionPhoto(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <motion.div className="modal-backdrop" role="presentation" onMouseDown={(e: MouseEvent<HTMLDivElement>) => { if (e.target === e.currentTarget) onClose() }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.section className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" initial={{ opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
@@ -1798,7 +1980,67 @@ function ReportModal({ report, canModerate, onClose, onStatus }: {
           </div>
         </div>
         <p className="detail-description">{report.description}</p>
-        {report.photo_url && <div className="detail-photo"><img src={mediaUrl(report.photo_url)} alt={`Uploaded evidence for ${report.id}`} referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.classList.add('photo-load-failed') }} /><span>Uploaded evidence could not be loaded.</span></div>}
+
+        <div className="detail-verify-bar">
+          <div>
+            <b className="tabular-nums">{verificationCount} {verificationCount === 1 ? 'neighbor' : 'neighbors'} verified</b>
+            <small>Confirming active issues prioritizes ward cleanup.</small>
+          </div>
+          <button
+            type="button"
+            className={`verify-pill verify-pill-lg ${report.verified_by_me ? 'active' : ''}`}
+            onClick={() => onVerify(report)}
+            aria-pressed={Boolean(report.verified_by_me)}
+          >
+            <ThumbsUp size={14} />
+            <span>{report.verified_by_me ? 'Verified by you' : 'Verify Issue'}</span>
+          </button>
+        </div>
+
+        {proof.isComparisonPair ? (
+          <div className="before-after-section">
+            <div className="before-after-head">
+              <span className="eyebrow">Before &amp; After Proof</span>
+              <small>Verified cleanup comparison</small>
+            </div>
+            <div className="before-after-grid">
+              <figure className="proof-card">
+                <span className="proof-badge">Before · Reported Issue</span>
+                <img
+                  src={mediaUrl(report.photo_url)}
+                  alt={`Before photo for ${report.id}`}
+                  referrerPolicy="no-referrer"
+                  onError={event => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.classList.add('photo-load-failed') }}
+                />
+                <span className="proof-fallback">Before evidence could not be loaded.</span>
+              </figure>
+              <figure className="proof-card">
+                <span className="proof-badge after">After · Verified Cleanup</span>
+                <img
+                  src={mediaUrl(report.resolution_photo_url)}
+                  alt={`After cleanup proof for ${report.id}`}
+                  referrerPolicy="no-referrer"
+                  onError={event => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.classList.add('photo-load-failed') }}
+                />
+                <span className="proof-fallback">Resolution photo could not be loaded.</span>
+              </figure>
+            </div>
+          </div>
+        ) : proof.hasAnyProof ? (
+          <div className="detail-photo">
+            <span className={`proof-badge ${proof.hasAfter ? 'after' : ''}`}>
+              {proof.hasAfter ? 'After · Verified Resolution Proof' : 'Reported Field Evidence'}
+            </span>
+            <img
+              src={mediaUrl(report.resolution_photo_url || report.photo_url)}
+              alt={`Uploaded evidence for ${report.id}`}
+              referrerPolicy="no-referrer"
+              onError={event => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.classList.add('photo-load-failed') }}
+            />
+            <span className="proof-fallback">Uploaded evidence could not be loaded.</span>
+          </div>
+        ) : null}
+
         <div className="detail-location">
           <MapPin size={17} />
           <span>
@@ -1834,23 +2076,32 @@ function ReportModal({ report, canModerate, onClose, onStatus }: {
                 <option>Pending</option><option>In Progress</option><option>Resolved</option>
               </select>
             </div>
+            <label className="upload-box admin-proof-upload">
+              <Camera size={16} />
+              <span>{resolutionPhoto ? resolutionPhoto.name : 'Attach after-cleanup photo proof (optional JPG/PNG/WebP)'}</span>
+              <input
+                type="file"
+                name="resolution_photo"
+                aria-label="Resolution cleanup photo proof"
+                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                onChange={e => setResolutionPhoto(e.target.files?.[0] || null)}
+              />
+            </label>
             <div className="moderator-note-row">
               <input
                 type="text"
                 maxLength={500}
-                placeholder="Optional audit note (e.g. Ward sanitation crew dispatched)"
+                placeholder="Optional audit note (e.g. Ward sanitation crew completed cleanup)"
                 value={note}
                 onChange={e => setNote(e.target.value)}
               />
               <button
                 type="button"
                 className="button button-dark button-small"
-                onClick={() => {
-                  onStatus(nextStatus, note.trim() || 'Status updated by administrator.')
-                  setNote('')
-                }}
+                disabled={saving}
+                onClick={() => void saveUpdate()}
               >
-                Save Update
+                {saving ? 'Saving…' : 'Save Update'}
               </button>
             </div>
           </div>

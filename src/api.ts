@@ -1,7 +1,10 @@
 import type { AdminUser, Report, User, ReportStatus } from './types'
 
-// Use VITE_API_BASE_URL when provided, otherwise connect to the same-origin Express API.
-const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+// Use VITE_API_BASE_URL when targeting a separate backend origin, otherwise connect same-origin.
+const rawBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
+const isLocalApi4000 = /^https?:\/\/(localhost|127\.0\.0\.1):4000$/i.test(rawBase)
+const isStandaloneVite = typeof window !== 'undefined' && window.location.port === '5173'
+const base = isLocalApi4000 && !isStandaloneVite ? '' : rawBase
 const TOKEN_KEY = 'ecoreport.auth.token'
 export const apiConfigured = true
 
@@ -97,6 +100,16 @@ export const api = {
   adminUsers: () => request<{ users: AdminUser[] }>('/api/admin/users'),
   report: (id: string) => request<{ report: Report }>(`/api/reports/${encodeURIComponent(id)}`),
   createReport: (input: FormData) => request<{ report: Report }>('/api/reports', { method: 'POST', body: input }),
-  updateStatus: (id: string, status: ReportStatus, note: string) => request<{ report: Report }>(`/api/reports/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) }),
+  verifyReport: (id: string) => request<{ report_id: string; verifications_count: number; verified_by_me: boolean }>(`/api/reports/${encodeURIComponent(id)}/verify`, { method: 'POST' }),
+  updateStatus: (id: string, status: ReportStatus, note: string, resolutionPhoto?: File | null) => {
+    if (resolutionPhoto) {
+      const form = new FormData()
+      form.append('status', status)
+      form.append('note', note)
+      form.append('resolution_photo', resolutionPhoto)
+      return request<{ report: Report }>(`/api/reports/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: form })
+    }
+    return request<{ report: Report }>(`/api/reports/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) })
+  },
   analytics: () => request<{ summary: Record<string, number> }>('/api/analytics/summary'),
 }
