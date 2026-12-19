@@ -81,7 +81,7 @@ Without `DATABASE_URL`, EcoReport runs in zero-config mode (encrypted HTTP-only 
 
 This repository is pre-configured for zero-config Vercel deployment via `vercel.json` and `/api/index.js`:
 
-1. Import the repository into Vercel (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist`).
+1. Import the repository into Vercel with **Root Directory** left **blank** (repo root `.` — do **not** select `backend`). `vercel.json` automatically configures Framework Preset: **Vite**, Install Command: `npm install --include=dev`, Build Command: `npm run build`, and Output Directory: `dist`.
 2. Optionally add `DATABASE_URL` (see the **Neon Postgres Setup Guide** above) and `SESSION_SECRET` in Vercel Environment Variables. Without `DATABASE_URL`, the serverless API still starts immediately with zero-config encrypted cookies so login, signup, and demos always work.
 3. Deploy and test **Admin Login** (`admin@ecoreport.in` / `EcoAdmin@2026`) or **User Login** (`citizen@ecoreport.in` / `EcoCitizen@2026`).
 
