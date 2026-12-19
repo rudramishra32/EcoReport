@@ -11,7 +11,7 @@ import './map.css'
 import {
   Activity, AlertCircle, ArrowRight, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Camera, Check, CheckCircle2, ChevronDown, ChevronRight,
   CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, KeyRound, Leaf, LogIn, LogOut, MapPin, Menu,
-  Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, Sprout, ThumbsUp, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
+  Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, ThumbsUp, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
 } from 'lucide-react'
 import heroCityImg from './assets/images/hero_green_city_1797499401092.jpg'
 import civicInspectionImg from './assets/images/civic_field_inspection_1797499401124.jpg'
@@ -26,20 +26,12 @@ import type { AdminUser, Report, ReportStatus, User } from './types'
 
 type View = 'Home' | 'Dashboard' | 'Report an Issue' | 'Map' | 'Reports' | 'Analytics' | 'SDG Goals' | 'Notifications' | 'About EcoReport'
 
-const nav: { name: View; icon: LucideIcon }[] = [
-  { name: 'Home', icon: Leaf },
-  { name: 'Dashboard', icon: Activity },
-  { name: 'Report an Issue', icon: Plus },
-  { name: 'Map', icon: MapPin },
-  { name: 'Reports', icon: FileText },
-  { name: 'Analytics', icon: BarChart3 },
-  { name: 'SDG Goals', icon: Globe2 },
-]
-
 const topNav: { label: string; view: View }[] = [
   { label: 'Home', view: 'Home' },
   { label: 'Overview', view: 'Dashboard' },
+  { label: 'Reports', view: 'Reports' },
   { label: 'Issue Map', view: 'Map' },
+  { label: 'Analytics', view: 'Analytics' },
   { label: 'Notifications', view: 'Notifications' },
   { label: 'About', view: 'About EcoReport' },
 ]
@@ -467,26 +459,6 @@ export default function App() {
       </header>
 
       <div className="layout">
-        <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
-          <div className="side-label">{user?.role === 'admin' ? 'Admin Console' : 'Workspace'}</div>
-          {(user?.role === 'user' ? nav.filter(item => ['Home', 'Dashboard', 'Report an Issue', 'Reports'].includes(item.name)) : nav).map(({ name, icon: Icon }) => (
-            <button key={name} className={`side-link ${view === name ? 'selected' : ''}`} onClick={() => go(name)}>
-              {view === name && <motion.span layoutId="sidebarActiveBar" className="side-active-bar" transition={{ type: 'spring', stiffness: 420, damping: 32 }} />}
-              <Icon size={17} strokeWidth={1.9} />
-              <span>{name === 'Dashboard' && user?.role === 'admin' ? 'Operations Console' : name}</span>
-              {name === 'Report an Issue' && <span className="side-plus"><Plus size={13} /></span>}
-            </button>
-          ))}
-          <div className="side-bottom">
-            <div className="side-help greenery-card">
-              <div className="greenery-badge"><Sprout size={15} /> Urban Canopy &amp; Wards</div>
-              <b>Protect local greenery</b>
-              <p>Pin exact GPS coordinates, attach evidence, and monitor cleanup &amp; tree-care milestones.</p>
-              <button onClick={() => go('SDG Goals')}>SDG 11 &amp; 13 Framework <ArrowRight size={14} /></button>
-            </div>
-          </div>
-        </aside>
-
         <main className="main-content">
           {apiNotice && <div className="notice"><CloudSun size={17} /> {apiNotice}</div>}
           <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
@@ -999,7 +971,7 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
                     {report.type} concern · <span className={`sev-label sev-${report.severity.toLowerCase()}`}>{report.severity}</span>
                     {report.resolution_photo_url && <span className="proof-tag"> · Proof attached</span>}
                   </b>
-                  <small className="tabular-nums">{report.id} · {report.submitter || 'Community member'} · {report.verifications_count ?? 0} neighbor verifications · {report.location}</small>
+                  <small className="tabular-nums">{report.id} · {report.submitter || 'Community member'} · {report.verifications_count ?? 0} {(report.verifications_count ?? 0) === 1 ? 'neighbor verification' : 'neighbor verifications'} · {report.location}</small>
                 </span>
               </button>
               <div className="admin-row-controls">
