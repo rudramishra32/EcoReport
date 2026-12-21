@@ -4,7 +4,6 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import bcrypt from 'bcryptjs'
-import cors from 'cors'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
@@ -118,6 +117,7 @@ function cookieOptions(req, maxAgeMs) {
     httpOnly: true,
     secure: isHttps,
     sameSite,
+    ...(isHttps && sameSite === 'none' ? { partitioned: true } : {}),
     path: '/',
     ...(typeof maxAgeMs === 'number' ? { maxAge: maxAgeMs } : {}),
   }
@@ -407,26 +407,49 @@ async function seedEnvMockUsers() {
 void seedEnvMockUsers()
 
 const app = express()
+app.disable('x-powered-by')
 app.set('trust proxy', 1)
 
-if (process.env.FRONTEND_ORIGIN) {
-  const frontendUrl = new URL(process.env.FRONTEND_ORIGIN)
-  const frontendOrigins = [frontendUrl.origin]
-  if (frontendUrl.hostname === 'localhost') {
-    frontendUrl.hostname = '127.0.0.1'
-    frontendOrigins.push(frontendUrl.origin)
-  } else if (frontendUrl.hostname === '127.0.0.1') {
-    frontendUrl.hostname = 'localhost'
-    frontendOrigins.push(frontendUrl.origin)
-  }
-  if (!isProduction) frontendOrigins.push(/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/)
-  app.use(cors({ origin: frontendOrigins, credentials: true, methods: ['GET', 'POST', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }))
-} else {
-  app.use(cors({ origin: true, credentials: true, methods: ['GET', 'POST', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }))
+function getAllowedHost(req) {
+  const forwarded = typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'].split(',')[0].trim() : ''
+  return (forwarded || req.headers.host || '').toLowerCase()
 }
 
+function isSameOriginRequest(origin, req) {
+  if (!origin) return true
+  try {
+    const parsed = new URL(origin)
+    const host = getAllowedHost(req)
+    if (host && parsed.host.toLowerCase() === host) return true
+    if (process.env.FRONTEND_ORIGIN) {
+      const configured = new URL(process.env.FRONTEND_ORIGIN)
+      if (parsed.origin === configured.origin) return true
+    }
+    if (!isProduction && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin
+  if (!origin) return next()
+  if (isSameOriginRequest(origin, req)) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Credentials', 'true')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
+    if (req.method === 'OPTIONS') return res.status(204).end()
+    return next()
+  }
+  if (req.method === 'OPTIONS') return res.status(403).end()
+  next()
+})
+
 app.use(express.json({ limit: '1mb' }))
-app.use('/uploads', express.static(uploadDir, { maxAge: isProduction ? '1d' : 0, dotfiles: 'deny' }))
+app.use('/uploads', express.static(uploadDir, { maxAge: isProduction ? '7d' : 0, dotfiles: 'deny' }))
 
 // Parse session cookie or Bearer token on every request (stateless HMAC-signed token survives cold starts)
 app.use((req, _res, next) => {
@@ -435,6 +458,22 @@ app.use((req, _res, next) => {
   const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : ''
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
   req.authSession = verifyToken(cookies[SESSION_COOKIE]) || verifyToken(bearerToken)
+  req.usedBearerAuth = Boolean(!verifyToken(cookies[SESSION_COOKIE]) && verifyToken(bearerToken))
+  next()
+})
+
+// CSRF protection for cookie-authenticated mutations
+app.use('/api', (req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next()
+  if (req.usedBearerAuth) return next()
+  const origin = req.headers.origin
+  const customHeader = req.headers['x-requested-with']
+  if (origin && !isSameOriginRequest(origin, req)) {
+    return res.status(403).json({ message: 'Cross-origin request blocked.' })
+  }
+  if (!origin && customHeader !== 'EcoReport' && req.cookies?.[SESSION_COOKIE]) {
+    return res.status(403).json({ message: 'Missing request verification header.' })
+  }
   next()
 })
 
@@ -561,8 +600,26 @@ function requireUser(req, res, next) {
   if (!req.authSession?.userId) return res.status(401).json({ message: 'Sign in to continue.' })
   next()
 }
-function requireAdmin(req, res, next) {
-  if (req.authSession?.role !== 'admin') return res.status(403).json({ message: 'Administrator permission is required.' })
+async function requireAdmin(req, res, next) {
+  if (!req.authSession?.userId || req.authSession?.role !== 'admin') {
+    return res.status(403).json({ message: 'Administrator permission is required.' })
+  }
+  const hasPg = await ensureDbReady()
+  if (hasPg) {
+    try {
+      const { rows } = await pool.query('SELECT role FROM users WHERE id = $1', [req.authSession.userId])
+      if (!rows[0] || rows[0].role !== 'admin') {
+        return res.status(403).json({ message: 'Administrator permission is required.' })
+      }
+    } catch {
+      return res.status(500).json({ message: 'Could not verify administrator permission.' })
+    }
+  } else {
+    const known = mockUsers.find(u => u.id === req.authSession.userId || u.email === req.authSession.email)
+    if (known && known.role !== 'admin') {
+      return res.status(403).json({ message: 'Administrator permission is required.' })
+    }
+  }
   next()
 }
 function parseNullableNumber(value) {
@@ -570,9 +627,13 @@ function parseNullableNumber(value) {
   const n = Number(value)
   return Number.isFinite(n) ? n : NaN
 }
-function reportFromRow(row) {
+function reportFromRow(row, viewer = null) {
+  const isAdmin = viewer?.role === 'admin'
+  const isOwner = Boolean(viewer?.userId && viewer.userId === row.user_id)
   return {
-    id: row.report_code, user_id: row.user_id, type: row.type, description: row.description,
+    id: row.report_code,
+    user_id: isAdmin || isOwner ? row.user_id : 'community',
+    type: row.type, description: row.description,
     location: row.location, gmaps_url: row.gmaps_url, latitude: row.latitude, longitude: row.longitude, severity: row.severity,
     status: row.status, photo_url: row.photo_url, resolution_photo_url: row.resolution_photo_url || null,
     verifications_count: Number(row.verifications_count || 0),
@@ -714,12 +775,12 @@ app.get('/api/reports', async (req, res) => {
     return res.json({
       reports: [...all]
         .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-        .map(row => reportFromRow(mockRowWithVotes(row, req))),
+        .map(row => reportFromRow(mockRowWithVotes(row, req), req.authSession)),
     })
   }
   const { sql, baseParams } = buildReportSelect(viewerId)
   const { rows } = await pool.query(`${sql} ORDER BY r.created_at DESC`, baseParams)
-  res.json({ reports: rows.map(reportFromRow) })
+  res.json({ reports: rows.map(row => reportFromRow(row, req.authSession)) })
 })
 
 app.get('/api/reports/:id', async (req, res) => {
@@ -728,7 +789,7 @@ app.get('/api/reports/:id', async (req, res) => {
   if (!hasPg) {
     const row = mergedMockReports(req).find(r => r.report_code === req.params.id)
     if (!row) return res.status(404).json({ message: 'Report not found.' })
-    const report = reportFromRow(mockRowWithVotes(row, req))
+    const report = reportFromRow(mockRowWithVotes(row, req), req.authSession)
     report.updates = mockUpdates
       .filter(u => u.report_code === req.params.id)
       .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
@@ -738,7 +799,7 @@ app.get('/api/reports/:id', async (req, res) => {
   const codeParamIdx = baseParams.length + 1
   const { rows } = await pool.query(`${sql} WHERE r.report_code = $${codeParamIdx}`, [...baseParams, req.params.id])
   if (!rows[0]) return res.status(404).json({ message: 'Report not found.' })
-  const report = reportFromRow(rows[0])
+  const report = reportFromRow(rows[0], req.authSession)
   const history = await pool.query(`SELECT s.id, r.report_code AS report_id, COALESCE(u.name, 'Field Team') AS changed_by,
     s.old_status, s.new_status, s.note, s.created_at FROM report_status_updates s
     JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
@@ -857,7 +918,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
       note: 'Report received by the EcoReport registry.',
       created_at: now,
     })
-    return res.status(201).json({ report: reportFromRow(mockRowWithVotes(row, req)) })
+    return res.status(201).json({ report: reportFromRow(mockRowWithVotes(row, req), req.authSession) })
   }
 
   const client = await pool.connect()
@@ -871,7 +932,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
     const { sql, baseParams } = buildReportSelect(req.authSession.userId)
     const report = await client.query(`${sql} WHERE r.id = $2`, [...baseParams, reportDbId])
     await client.query('COMMIT')
-    res.status(201).json({ report: reportFromRow(report.rows[0]) })
+    res.status(201).json({ report: reportFromRow(report.rows[0], req.authSession) })
   } catch (error) {
     await client.query('ROLLBACK')
     throw error
@@ -913,7 +974,7 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.sing
     const updates = mockUpdates
       .filter(u => u.report_code === row.report_code)
       .map(u => ({ id: u.id, report_id: u.report_code, changed_by: u.changed_by, old_status: u.old_status, new_status: u.new_status, note: u.note, created_at: u.created_at }))
-    return res.json({ report: { ...reportFromRow(mockRowWithVotes(row, req)), updates } })
+    return res.json({ report: { ...reportFromRow(mockRowWithVotes(row, req), req.authSession), updates } })
   }
 
   const client = await pool.connect()
@@ -933,7 +994,7 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.sing
       JOIN reports r ON r.id = s.report_id LEFT JOIN users u ON u.id = s.changed_by
       WHERE r.id = $1 ORDER BY s.created_at ASC`, [current.rows[0].id])
     await client.query('COMMIT')
-    res.json({ report: { ...reportFromRow(report.rows[0]), updates: history.rows } })
+    res.json({ report: { ...reportFromRow(report.rows[0], req.authSession), updates: history.rows } })
   } catch (error) {
     await client.query('ROLLBACK')
     throw error

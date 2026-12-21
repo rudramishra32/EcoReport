@@ -14,6 +14,20 @@ const pagesBase =
 export default defineConfig({
   base: process.env.VITE_BASE || pagesBase,
   plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: 'vendor-map', test: /node_modules[\\/](leaflet|react-leaflet|@react-leaflet)[\\/]/, priority: 25 },
+            { name: 'vendor-charts', test: /node_modules[\\/](recharts|d3-.*|victory-vendor)[\\/]/, priority: 20 },
+            { name: 'vendor-motion', test: /node_modules[\\/]framer-motion[\\/]/, priority: 15 },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

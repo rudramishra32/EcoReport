@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, ZoomControl, useMap, useMapEvents } from 'react-leaflet'
 import type { GeoJsonObject } from 'geojson'
-import indiaGeoJson from './data/indian-states.json'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -26,12 +25,12 @@ import type { AdminUser, Report, ReportStatus, User } from './types'
 
 type View = 'Home' | 'Dashboard' | 'Report an Issue' | 'Map' | 'Reports' | 'Analytics' | 'SDG Goals' | 'Notifications' | 'About EcoReport'
 
-const topNav: { label: string; view: View }[] = [
+const baseTopNav: { label: string; view: View; adminOnly?: boolean }[] = [
   { label: 'Home', view: 'Home' },
   { label: 'Overview', view: 'Dashboard' },
   { label: 'Reports', view: 'Reports' },
   { label: 'Issue Map', view: 'Map' },
-  { label: 'Analytics', view: 'Analytics' },
+  { label: 'Analytics', view: 'Analytics', adminOnly: true },
   { label: 'Notifications', view: 'Notifications' },
   { label: 'About', view: 'About EcoReport' },
 ]
@@ -220,42 +219,70 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const [formKey, setFormKey] = useState(0)
+  const lastFetchRef = useRef(0)
+  const authResolvedRef = useRef(false)
 
-  async function refreshReports(currentUser: User | null) {
+  const visibleTopNav = useMemo(
+    () => baseTopNav.filter(item => !item.adminOnly || user?.role === 'admin'),
+    [user?.role],
+  )
+
+  async function refreshReports(currentUser: User | null, includeAdminUsers = false) {
+    lastFetchRef.current = Date.now()
     const { reports: data } = await api.reports()
     setReports(data)
     setApiNotice('')
-    if (currentUser?.role === 'admin') {
+    if (currentUser?.role === 'admin' && includeAdminUsers) {
       const { users } = await api.adminUsers()
       setAdminUsers(users)
-    } else {
+    } else if (currentUser?.role !== 'admin') {
       setAdminUsers([])
     }
   }
 
   useEffect(() => {
     if (!apiConfigured) return
-    api.me().then(({ user: current }) => { setUser(current) }).catch(() => {
-      // Unauthenticated visitors browse public community reports until signing in.
+    let active = true
+    Promise.allSettled([api.me(), api.reports()]).then(([meRes, reportsRes]) => {
+      if (!active) return
+      authResolvedRef.current = true
+      if (reportsRes.status === 'fulfilled') {
+        lastFetchRef.current = Date.now()
+        setReports(reportsRes.value.reports)
+        setApiNotice('')
+      } else if (reportsRes.reason instanceof ApiError) {
+        setApiNotice(reportsRes.reason.message)
+      }
+      if (meRes.status === 'fulfilled') {
+        setUser(meRes.value.user)
+      }
     })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
     if (!apiConfigured) return
-    let active = true
-    const refresh = () => refreshReports(user).catch((err: ApiError) => {
-      if (active) setApiNotice(err.message)
-    })
-    const onFocus = () => { void refresh() }
-    void refresh()
-    const interval = window.setInterval(refresh, 15000)
+    const onFocus = () => {
+      if (document.hidden || Date.now() - lastFetchRef.current < 30000) return
+      void refreshReports(user, user?.role === 'admin' && view === 'Dashboard').catch(() => {})
+    }
+    const interval = window.setInterval(() => {
+      if (document.hidden) return
+      void refreshReports(user, user?.role === 'admin' && view === 'Dashboard').catch(() => {})
+    }, 60000)
     window.addEventListener('focus', onFocus)
     return () => {
-      active = false
       window.clearInterval(interval)
       window.removeEventListener('focus', onFocus)
     }
-  }, [user])
+  }, [user, view])
+
+  useEffect(() => {
+    if (!apiConfigured || !authResolvedRef.current) return
+    if (user?.role === 'admin' && view === 'Dashboard') {
+      api.adminUsers().then(({ users }) => setAdminUsers(users)).catch(() => {})
+    }
+  }, [user, view])
 
   useEffect(() => {
     if (!toast) return
@@ -311,7 +338,9 @@ export default function App() {
         : await api.login({ email: String(values.get('email')).trim(), password: String(values.get('password')), role: authMode === 'admin-login' ? 'admin' : 'user' })
       setUser(result.user)
       setAuthOpen(false)
+      void refreshReports(result.user, result.user.role === 'admin').catch(() => {})
       if (result.user.role === 'admin') setView('Dashboard')
+      else if (view === 'Analytics') setView('Home')
       setToast(authMode === 'signup' ? 'Account created and signed in.' : `Welcome back, ${result.user.name}.`)
     } catch (e) {
       setAuthError(e instanceof Error ? e.message : 'Could not sign in. Please try again.')
@@ -325,6 +354,8 @@ export default function App() {
       setUser(null)
       setFeedScope('all')
       setAdminUsers([])
+      if (view === 'Analytics') setView('Home')
+      void refreshReports(null).catch(() => {})
       setToast('You are logged out.')
     } catch (e) {
       setToast(e instanceof Error ? e.message : 'Could not log out.')
@@ -422,7 +453,7 @@ export default function App() {
         </button>
 
         <nav className={`topnav ${mobileNav ? 'open' : ''}`} aria-label="Main navigation">
-          {topNav.map(({ label, view: target }) => (
+          {visibleTopNav.map(({ label, view: target }) => (
             <button
               key={label}
               className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
@@ -462,7 +493,7 @@ export default function App() {
         <main className="main-content">
           {apiNotice && <div className="notice"><CloudSun size={17} /> {apiNotice}</div>}
           <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
-            {view === 'Home' && <Home reports={reports} stats={stats} onNavigate={go} onOpenReport={openReport} />}
+            {view === 'Home' && <Home reports={reports} stats={stats} isAdmin={user?.role === 'admin'} onNavigate={go} onOpenReport={openReport} />}
             {view === 'Dashboard' && (user?.role === 'admin'
               ? <AdminDashboard reports={reports} stats={stats} users={adminUsers} onNavigate={go} onOpenReport={openReport} onStatus={setStatus} />
               : <Dashboard reports={myReports} stats={myStats} onNavigate={go} onOpenReport={openReport} isPersonal={Boolean(user)} />)}
@@ -487,7 +518,18 @@ export default function App() {
               />
             )}
             {view === 'Map' && <MapView reports={filtered} issueType={filterType} setIssueType={setFilterType} status={filterStatus} setStatus={setFilterStatus} onOpen={openReport} />}
-            {view === 'Analytics' && <Analytics reports={reports} stats={stats} />}
+            {view === 'Analytics' && (user?.role === 'admin'
+              ? <Analytics reports={reports} stats={stats} />
+              : (
+                <div className="page-wrap">
+                  <div className="panel empty-state">
+                    <span><ShieldCheck size={20} /></span>
+                    <b>Administrator access required</b>
+                    <p>Full analytics and operations insights are restricted to EcoReport administrators.</p>
+                    <button className="button button-dark" onClick={() => openAuth('admin-login')}>Admin Login</button>
+                  </div>
+                </div>
+              ))}
             {view === 'Notifications' && <NotificationsView reports={reports} />}
             {view === 'About EcoReport' && <SdgPage />}
             {view === 'SDG Goals' && <SdgPage />}
@@ -549,12 +591,24 @@ function PageTitle({ eyebrow, title, text, action }: { eyebrow?: string; title: 
   )
 }
 
-function MediaFrame({ src, alt, className = '', children }: { src: string; alt: string; className?: string; children?: ReactNode }) {
+function MediaFrame({
+  src, alt, className = '', loading = 'lazy', priority = false, children,
+}: {
+  src: string; alt: string; className?: string; loading?: 'lazy' | 'eager'; priority?: boolean; children?: ReactNode
+}) {
   const [failed, setFailed] = useState(false)
   return (
     <div className={`media-frame ${className}`}>
       {!failed ? (
-        <img src={src} alt={alt} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        <img
+          src={src}
+          alt={alt}
+          loading={loading}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
       ) : (
         <div className="media-fallback">
           <Leaf size={28} />
@@ -586,9 +640,10 @@ function AnimatedCount({ value }: { value: number }) {
   return <>{display}</>
 }
 
-function Home({ reports, stats, onNavigate, onOpenReport }: {
+function Home({ reports, stats, isAdmin, onNavigate, onOpenReport }: {
   reports: Report[]
   stats: { total: number; pending: number; progress: number; resolved: number }
+  isAdmin: boolean
   onNavigate: (v: View) => void
   onOpenReport: (r: Report) => void
 }) {
@@ -626,7 +681,7 @@ function Home({ reports, stats, onNavigate, onOpenReport }: {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         >
-          <MediaFrame src={heroCityImg} alt="Tree-lined sustainable neighborhood boulevard at golden hour" className="hero-photo-wrap">
+          <MediaFrame src={heroCityImg} alt="Tree-lined sustainable neighborhood boulevard at golden hour" className="hero-photo-wrap" loading="eager" priority>
             <div className="media-scrim" />
             <div className="hero-media-caption">
               <div className="hero-caption-meta">
@@ -724,8 +779,8 @@ function Home({ reports, stats, onNavigate, onOpenReport }: {
                 <span>Urban Resilience</span>
               </div>
               <h3>Cleaner shared spaces start with transparent data.</h3>
-              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="spotlight-link" onClick={() => onNavigate('Analytics')}>
-                Inspect analytics <ArrowUpRight size={15} />
+              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="spotlight-link" onClick={() => onNavigate(isAdmin ? 'Analytics' : 'Map')}>
+                {isAdmin ? 'Inspect analytics' : 'Explore issue map'} <ArrowUpRight size={15} />
               </motion.button>
             </div>
           </MediaFrame>
@@ -825,7 +880,7 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport, isPersonal }: {
             <div className="ring-center"><b className="tabular-nums">{rate}%</b><small>resolved</small></div>
           </div>
           <p className="impact-note tabular-nums">{stats.resolved} of {stats.total} reports have been resolved.</p>
-          <button className="link-button" onClick={() => onNavigate('Analytics')}>View analytics <ArrowRight size={14} /></button>
+          <button className="link-button" onClick={() => onNavigate('Reports')}>Community feed <ArrowRight size={14} /></button>
         </section>
       </div>
     </div>
@@ -1551,21 +1606,38 @@ function MapController({ level, bounds, city }: { level: 'india' | 'state' | 'ci
   return null
 }
 
+let cachedIndiaGeoJson: GeoJsonObject | null = null
+
 function StateBoundaryLayer({ selectedState, onSelect }: { selectedState?: string; onSelect: (state: string, bounds: [[number, number], [number, number]]) => void }) {
   const map = useMap()
   const [zoom, setZoom] = useState(map.getZoom())
+  const [geoData, setGeoData] = useState<GeoJsonObject | null>(cachedIndiaGeoJson)
   useMapEvents({ zoomend: () => setZoom(map.getZoom()) })
+  useEffect(() => {
+    if (cachedIndiaGeoJson) return
+    let active = true
+    fetch('/geo/india-states.json')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!data) return
+        cachedIndiaGeoJson = data as GeoJsonObject
+        if (active) setGeoData(cachedIndiaGeoJson)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+  if (!geoData) return null
   return (
     <GeoJSON
       key={`${selectedState || 'none'}-${zoom >= 8}`}
-      data={indiaGeoJson as GeoJsonObject}
+      data={geoData}
       style={feature => {
-        const rawName = feature?.properties?.NAME_1 || ''
+        const rawName = feature?.properties?.st_nm || feature?.properties?.NAME_1 || ''
         const stateName = stateNameAliases[rawName] || rawName
         return { color: stateName === selectedState ? '#0f3a2b' : '#4b5961', weight: stateName === selectedState ? 2.4 : 1.1, fillColor: '#ffffff', fillOpacity: stateName === selectedState ? .12 : 0 }
       }}
       onEachFeature={(feature, layer) => {
-        const rawName = feature.properties?.NAME_1 || 'India'
+        const rawName = feature.properties?.st_nm || feature.properties?.NAME_1 || 'India'
         const stateName = stateNameAliases[rawName] || rawName
         const issue = nationalIssues.find(item => item.state === stateName)
         layer.bindTooltip(`<b>${stateName}</b><br />${issue?.issue || 'No issue summary'}`, { sticky: true, permanent: zoom >= 8, direction: 'top', className: 'state-tooltip' })

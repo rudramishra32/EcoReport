@@ -5,25 +5,18 @@ const rawBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, 
 const isLocalApi4000 = /^https?:\/\/(localhost|127\.0\.0\.1):4000$/i.test(rawBase)
 const isStandaloneVite = typeof window !== 'undefined' && window.location.port === '5173'
 const base = isLocalApi4000 && !isStandaloneVite ? '' : rawBase
-const TOKEN_KEY = 'ecoreport.auth.token'
-export const apiConfigured = true
+const apiConfigured = true
+let memoryToken = ''
 
 function getStoredToken(): string {
-  try {
-    return window.sessionStorage.getItem(TOKEN_KEY) || ''
-  } catch {
-    return ''
-  }
+  return memoryToken
 }
 
 function setStoredToken(token?: string) {
-  try {
-    if (token) window.sessionStorage.setItem(TOKEN_KEY, token)
-    else window.sessionStorage.removeItem(TOKEN_KEY)
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
+  memoryToken = token || ''
 }
+
+export { apiConfigured }
 
 export function mediaUrl(path: string | null | undefined) {
   if (!path) return ''
@@ -40,6 +33,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken()
   const headers: Record<string, string> = {
+    'X-Requested-With': 'EcoReport',
     ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   }
