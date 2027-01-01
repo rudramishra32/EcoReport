@@ -1,96 +1,61 @@
 # EcoReport
 
-**Report, track, and visualize local environmental issues on an interactive civic registry and India GIS map.**
+**Student full-stack civic-tech prototype · Environmental issue reporting & map visualization**
 
-EcoReport is a full-stack civic-tech application where citizens report neighborhood environmental concerns (waste, water, air, noise, tree damage, and drainage) with exact GPS coordinates and photo evidence, while administrators triage submissions, record resolution audit notes, inspect analytics, and oversee registered accounts.
+EcoReport demonstrates how citizens can submit simulated environmental reports and how administrators can review, track and visualize them through a civic registry and interactive India map.
 
----
+> **Prototype only.** Not an official municipal reporting service. Use fictional locations, synthetic accounts and sample images; do not submit identifiable people or real sensitive data.
 
-## Case Study Login Credentials
+## Features
 
-Use the pre-configured accounts below to test Citizen vs. Administrator workflows immediately after launching locally or on Vercel.
+| Citizen workflow | Administrator workflow (isolated demo only) |
+|---|---|
+| Geotagged issue submissions and photo evidence | Review queue, severity and status triage |
+| Community feed and neighbor verification | Resolution notes and before/after evidence |
+| Personal report progress | Analytics, registry export and account directory |
 
-| Role | User ID (Email) | Password | Key Capabilities |
-| :--- | :--- | :--- | :--- |
-| **Administrator** | `admin@ecoreport.in` | `EcoAdmin@2026` | Operations Console, triage & status transitions (`Pending` → `In Progress` → `Resolved`), custom municipal audit notes, CSV registry export, India-wide analytics, and registered users directory |
-| **Citizen (Demo User)** | `citizen@ecoreport.in` | `EcoCitizen@2026` | Submit new geotagged environmental reports with photo uploads, track personal report timelines, and view personal dashboard metrics |
+Report lifecycle: Pending → In Progress → Resolved.
 
-> You can override these defaults in production by setting `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `DEMO_USER_EMAIL`, `DEMO_USER_PASSWORD`, and `DEMO_USER_NAME` in your environment variables.
-
----
-
-## Role-Based Feature Breakdown (Citizen vs. Admin)
-
-### Citizen Account (`user`)
-- **Report Submission:** Log issues with category, severity, interactive GPS coordinate map pin / Google Maps link, and before-cleanup photo evidence.
-- **Public Community Feed & Neighbor Verification:** Browse all neighborhood environmental reports publicly, filter between **All Neighborhood Reports** and **My Reports**, sort by **Most Verified**, and upvote/verify active local issues.
-- **Personal Dashboard:** Track the live status and timestamped updates of your own submitted reports.
-- **Self-Registration:** Create a new citizen account anytime via **Join Community** / **Sign Up**.
-
-### Administrator Account (`admin`)
-- **Operations Console:** View system-wide KPIs (`All Reports`, `Pending Review`, `In Progress`, `Resolved`) and live resolution progress bar.
-- **Before-and-After Cleanup Proof:** Attach an **after-cleanup verification photo** (`resolution_photo`) alongside official audit notes when transitioning reports to `Resolved` (rendered side-by-side in the report modal).
-- **Moderation & Triage Queue:** Filter all neighborhood submissions by status or severity, inspect neighbor verification counts, and update report status inline.
-- **Registry Export:** Download the filtered community report registry as a CSV file (`Export CSV`) for municipal or case-study reporting.
-- **Registered Accounts Directory:** Inspect all community and administrator accounts, their roles, join dates, and total report counts.
-- **Full Analytics & India GIS Map:** Analyze category distributions, resolution rates, and state/city environmental feeds across 36 states & union territories.
-
----
-
-## Tech Stack
+## Tech stack
 
 | Layer | Technologies |
-| :--- | :--- |
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS, Framer Motion |
-| Maps & Charts | Leaflet, React-Leaflet, Recharts |
-| Backend | Node.js, Express 5, Multer, bcryptjs |
-| Database & Auth | PostgreSQL (`pg` / Neon Postgres) with automatic zero-config cookie & memory fallback + HMAC-signed `HttpOnly` cookies & Bearer tokens |
-| Deployment | Vercel (`vercel.json` + `/api/index.js`) or Node (`npm start`) |
+|---|---|
+| Frontend | React, TypeScript, Vite, Tailwind CSS, Framer Motion |
+| Maps & charts | Leaflet, React-Leaflet, Recharts |
+| Backend | Node.js, Express, Multer, bcryptjs |
+| Data & authentication | Optional PostgreSQL/Neon, demo cookie/in-memory fallback, signed sessions |
+| Deployment | Vercel or local Node server |
 
----
+## Run locally
 
-## Quick Start (Local)
-
-Requires **Node.js 22+** and npm.
+Requires Node.js 22+ and npm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The unified server runs Express `/api/*` routes alongside the Vite dev server—no separate backend terminal or database setup is required to start exploring.
+Open <http://localhost:3000>. Express serves the API alongside the Vite development server. Without `DATABASE_URL`, the application uses demo storage; browser cookie limits and serverless restarts can affect persistence.
 
----
+```bash
+npm run lint
+npm run build
+npm start
+```
 
-## Neon Postgres Setup Guide (Vercel Production Persistence)
+## Demo access & security boundary
 
-Without `DATABASE_URL`, EcoReport runs in zero-config mode (encrypted HTTP-only cookie + memory fallback). Cookie storage has a ~4 KB browser limit, so inline photo uploads and older submissions reset across devices or cold starts. Connecting **Neon Postgres** (free serverless PostgreSQL) gives full multi-user persistence, photo proof storage, and neighbor upvote tracking on Vercel:
+The application currently seeds demo users and a default administrator account, including when PostgreSQL is connected. Publicly known default credentials are **not secure production authentication**. The public community feed is also intentionally accessible.
 
-1. **Create a Neon Project:** Sign in at [neon.tech](https://neon.tech) and click **New Project** (choose a region close to your Vercel deployment, such as `aws-ap-southeast-1` Singapore or `aws-us-east-1`).
-2. **Copy the Pooled Connection String:** In your Neon dashboard under **Connection Details**, select **Pooled connection** (`-pooler` hostname) and copy the Postgres URI ending in `?sslmode=require` (for example: `postgresql://neondb_owner:...@ep-...-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`).
-3. **Configure Vercel Environment Variables:** Open your Vercel project → **Settings → Environment Variables** and add:
-   - `DATABASE_URL` = your Neon pooled connection string (`?sslmode=require`)
-   - `SESSION_SECRET` = a random string at least 32 characters long (e.g. run `openssl rand -hex 32`)
-4. **Redeploy (Auto-Bootstrap):** Trigger a redeploy in Vercel. On the first API request, `backend/src/app.js` automatically runs the schema migration (`users`, `reports` with `resolution_photo_url`, `report_verifications`, `report_status_updates`) and seeds the default `admin@ecoreport.in` and `citizen@ecoreport.in` accounts—no manual SQL execution needed.
+- Use a separate disposable environment and a synthetic-only dataset. Do not attach a production or real-user database to a public demo.
+- Remove public administrator access and disable default account provisioning before production use; a non-privileged demo citizen must never receive administrator permissions or access real records.
+- Configure a unique `SESSION_SECRET` and private administrator credentials through environment variables, not source code. Rotate exposed credentials and revoke existing sessions; changing an environment variable alone may not update an account already persisted in PostgreSQL.
+- **Current limitation:** the code still contains default credentials and fallback session-key behavior. Isolation between demo and real data has not been implemented or verified. Server-side access-control and data-isolation tests are needed before production use. Keep public demos restricted or offline until this is addressed.
 
-> **Local PostgreSQL:** You can also use the exact same `DATABASE_URL` variable in a local `.env` file (`cp .env.example .env`) to connect `npm run dev` to Neon or a local Postgres database.
+## Optional persistence & deployment
 
----
+Vercel is configured at the repository root, with the frontend built into `dist/` and API served via `api/index.js`.
 
-## Deploying to Vercel
+For an isolated test deployment, a separate disposable Neon/PostgreSQL database can be configured using `DATABASE_URL` and a unique `SESSION_SECRET`. The application bootstraps its schema automatically. Do not use a real-data database with the current prototype.
 
-This repository is pre-configured for zero-config Vercel deployment via `vercel.json` and `/api/index.js`:
-
-1. Import the repository into Vercel with **Root Directory** left **blank** (repo root `.` — do **not** select `backend`). `vercel.json` automatically configures Framework Preset: **Vite**, Install Command: `npm install --include=dev`, Build Command: `npm run build`, and Output Directory: `dist`.
-2. Optionally add `DATABASE_URL` (see the **Neon Postgres Setup Guide** above) and `SESSION_SECRET` in Vercel Environment Variables. Without `DATABASE_URL`, the serverless API still starts immediately with zero-config encrypted cookies so login, signup, and demos always work.
-3. Deploy and test **Admin Login** (`admin@ecoreport.in` / `EcoAdmin@2026`) or **User Login** (`citizen@ecoreport.in` / `EcoCitizen@2026`).
-
----
-
-## Commands
-
-| Command | Action |
-| :--- | :--- |
-| `npm run dev` | Start unified Express + Vite dev server on port 3000 |
-| `npm run build` | Type-check and build production frontend (`dist/`) |
-| `npm start` | Run production server serving `dist/` and `/api/*` |
+See [environment variable template](.env.example) for supported configuration names. This project demonstrates frontend/backend integration, API workflows, visualization and persistence concepts; it is not a production-ready civic registry.
