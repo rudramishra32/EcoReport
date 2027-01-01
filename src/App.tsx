@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, ZoomControl, useMap, useMapEvents } from 'react-leaflet'
 import type { GeoJsonObject } from 'geojson'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
@@ -69,8 +69,8 @@ function StatusLabel({ status }: { status: ReportStatus }) {
 }
 
 const readableDate = (date: string) => new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(date))
-const STATUS_COLORS: Record<ReportStatus, string> = { Pending: '#b98114', 'In Progress': '#2c698a', Resolved: '#166e4b' }
-const CHART_COLORS = ['#166e4b', '#2c698a', '#b98114', '#4d8b65', '#6e5aa8']
+const STATUS_COLORS: Record<ReportStatus, string> = { Pending: '#B49A60', 'In Progress': '#2C5F6E', Resolved: '#163B2B' }
+const CHART_COLORS = ['#163B2B', '#A8B89A', '#B49A60', '#2C5F6E', '#6B7A6E']
 
 type NationalIssue = {
   state: string
@@ -200,6 +200,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const [detail, setDetail] = useState<Report | null>(null)
   const [toast, setToast] = useState('')
   const [apiNotice, setApiNotice] = useState('')
@@ -214,6 +215,26 @@ export default function App() {
   const lastFetchRef = useRef(0)
   const authResolvedRef = useRef(false)
   const reportRequestRef = useRef(0)
+
+  const overHero = view === 'Home' && !scrolled && !mobileNav
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (detail) setDetail(null)
+      else if (authOpen) setAuthOpen(false)
+      else if (mobileNav) setMobileNav(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [detail, authOpen, mobileNav])
 
   const visibleTopNav = useMemo(
     () => baseTopNav.filter(item => !item.adminOnly || user?.role === 'admin'),
@@ -462,136 +483,228 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <button className="brand" onClick={() => go('Home')} aria-label="EcoReport home">
-          <span className="brand-mark"><Leaf size={17} strokeWidth={2.2} /></span>
-          <span className="brand-wordmark">EcoReport</span>
-        </button>
-
-        <nav className={`topnav ${mobileNav ? 'open' : ''}`} aria-label="Main navigation">
-          {visibleTopNav.map(({ label, view: target }) => (
-            <button
-              key={label}
-              className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
-              onClick={() => go(target)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="top-actions">
-          {user ? (
-            <>
-              <button className="user-chip" onClick={() => go('Dashboard')} title={`${user.name} · ${user.role}`}>
-                <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-                <span className="user-name">{user.name.split(' ')[0]}</span>
-                {user.role === 'admin' && <span className="role-tag">Admin</span>}
-                <ChevronDown size={14} />
-              </button>
-              <button className="icon-button" onClick={logout} aria-label="Log out" title="Log out"><LogOut size={17} /></button>
-            </>
-          ) : (
-            <>
-              <button className="text-button" onClick={() => openAuth('user-login')}>Log in</button>
-              <button className="button button-dark button-small" onClick={() => openAuth('signup')}>
-                Join Community
-              </button>
-            </>
-          )}
-          <button className="mobile-menu" onClick={() => setMobileNav(!mobileNav)} aria-label="Toggle navigation">
-            {mobileNav ? <X size={19} /> : <Menu size={19} />}
+    <MotionConfig reducedMotion="user">
+      <div className="app-shell">
+        <header className={`topbar ${overHero ? 'over-hero' : 'scrolled'}`}>
+          <button className="brand" onClick={() => go('Home')} aria-label="EcoReport home">
+            <span className="brand-mark"><Leaf size={17} strokeWidth={2.1} /></span>
+            <span className="brand-wordmark">EcoReport</span>
           </button>
-        </div>
-      </header>
 
-      <div className="layout">
-        <main className="main-content">
-          {apiNotice && <div className="notice"><CloudSun size={17} /> {apiNotice}</div>}
-          <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
-            {view === 'Home' && <Home reports={reports} stats={stats} isAdmin={user?.role === 'admin'} onNavigate={go} onOpenReport={openReport} />}
-            {view === 'Dashboard' && (user?.role === 'admin'
-              ? <AdminDashboard reports={reports} stats={stats} users={adminUsers} onNavigate={go} onOpenReport={openReport} onStatus={setStatus} />
-              : <Dashboard reports={myReports} stats={myStats} onNavigate={go} onOpenReport={openReport} isPersonal={Boolean(user)} />)}
-            {view === 'Report an Issue' && <ReportForm key={formKey} user={user} onSubmit={submitReport} onLogin={() => openAuth('user-login')} busy={loading} />}
-            {view === 'Reports' && (
-              <ReportsView
-                reports={filtered}
-                user={user}
-                search={search}
-                setSearch={setSearch}
-                status={filterStatus}
-                setStatus={setFilterStatus}
-                issueType={filterType}
-                setIssueType={setFilterType}
-                feedScope={feedScope}
-                setFeedScope={setFeedScope}
-                sortBy={sortBy}
-                setSortBy={setSortBy}
-                onVerify={toggleVerify}
-                onOpen={openReport}
-                onCreate={() => go('Report an Issue')}
-              />
+          <nav className="topnav" aria-label="Main navigation">
+            {visibleTopNav.map(({ label, view: target }) => (
+              <button
+                key={label}
+                className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
+                onClick={() => go(target)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="top-actions">
+            {user ? (
+              <>
+                <button className="user-chip" onClick={() => go('Dashboard')} title={`${user.name} · ${user.role}`}>
+                  <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
+                  <span className="user-name">{user.name.split(' ')[0]}</span>
+                  {user.role === 'admin' && <span className="role-tag">Admin</span>}
+                  <ChevronDown size={14} />
+                </button>
+                <button className="icon-button" onClick={logout} aria-label="Log out" title="Log out"><LogOut size={16} /></button>
+              </>
+            ) : (
+              <button className="text-button" onClick={() => openAuth('user-login')}>Log in</button>
             )}
-            {view === 'Map' && <MapView reports={filtered} issueType={filterType} setIssueType={setFilterType} status={filterStatus} setStatus={setFilterStatus} onOpen={openReport} />}
-            {view === 'Analytics' && (user?.role === 'admin'
-              ? <Analytics reports={reports} stats={stats} />
-              : (
-                <div className="page-wrap">
-                  <div className="panel empty-state">
-                    <span><ShieldCheck size={20} /></span>
-                    <b>Administrator access required</b>
-                    <p>Full analytics and operations insights are restricted to EcoReport administrators.</p>
-                    <button className="button button-dark" onClick={() => openAuth('admin-login')}>Admin Login</button>
-                  </div>
-                </div>
-              ))}
-            {view === 'Notifications' && <NotificationsView reports={reports} />}
-            {view === 'About EcoReport' && <SdgPage />}
-            {view === 'SDG Goals' && <SdgPage />}
+            <button
+              className={`button nav-report-btn ${overHero ? 'button-gold' : 'button-dark'}`}
+              onClick={() => go('Report an Issue')}
+            >
+              Report an Issue
+            </button>
+            <button
+              className="mobile-menu"
+              onClick={() => setMobileNav(open => !open)}
+              aria-label="Toggle navigation"
+              aria-expanded={mobileNav}
+            >
+              {mobileNav ? <X size={19} /> : <Menu size={19} />}
+            </button>
+          </div>
+        </header>
+
+        <AnimatePresence>
+          {mobileNav && (
+            <motion.div
+              className="mobile-drawer"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Mobile navigation"
+            >
+              <div className="mobile-drawer-links">
+                {visibleTopNav.map(({ label, view: target }) => (
+                  <button
+                    key={label}
+                    className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
+                    onClick={() => go(target)}
+                  >
+                    <span>{label}</span>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </div>
+              <div className="mobile-drawer-actions">
+                <button className="button button-dark" onClick={() => go('Report an Issue')}>
+                  Report an Issue <ArrowRight size={16} />
+                </button>
+                {user ? (
+                  <button className="button button-plain" onClick={() => { setMobileNav(false); void logout() }}>
+                    <LogOut size={16} /> Log out ({user.name.split(' ')[0]})
+                  </button>
+                ) : (
+                  <button className="button button-plain" onClick={() => { setMobileNav(false); openAuth('user-login') }}>
+                    <LogIn size={16} /> Log in or Sign up
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <main className={`main-content ${view === 'Home' ? '' : 'with-offset'}`}>
+          {apiNotice && (
+            <div className={`notice ${view === 'Home' ? 'notice-float' : ''}`}>
+              <CloudSun size={17} /> {apiNotice}
+            </div>
+          )}
+          <motion.div
+            key={view}
+            initial={{ opacity: 0, y: view === 'Home' ? 0 : 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {view === 'Home' && <Home reports={reports} stats={stats} isAdmin={user?.role === 'admin'} onNavigate={go} onOpenReport={openReport} />}
+            {view !== 'Home' && (
+              <div className="inner-stage">
+                {view === 'Dashboard' && (user?.role === 'admin'
+                  ? <AdminDashboard reports={reports} stats={stats} users={adminUsers} onNavigate={go} onOpenReport={openReport} onStatus={setStatus} />
+                  : <Dashboard reports={myReports} stats={myStats} onNavigate={go} onOpenReport={openReport} isPersonal={Boolean(user)} />)}
+                {view === 'Report an Issue' && <ReportForm key={formKey} user={user} onSubmit={submitReport} onLogin={() => openAuth('user-login')} busy={loading} />}
+                {view === 'Reports' && (
+                  <ReportsView
+                    reports={filtered}
+                    user={user}
+                    search={search}
+                    setSearch={setSearch}
+                    status={filterStatus}
+                    setStatus={setFilterStatus}
+                    issueType={filterType}
+                    setIssueType={setFilterType}
+                    feedScope={feedScope}
+                    setFeedScope={setFeedScope}
+                    sortBy={sortBy}
+                    setSortBy={setSortBy}
+                    onVerify={toggleVerify}
+                    onOpen={openReport}
+                    onCreate={() => go('Report an Issue')}
+                  />
+                )}
+                {view === 'Map' && <MapView reports={filtered} issueType={filterType} setIssueType={setFilterType} status={filterStatus} setStatus={setFilterStatus} onOpen={openReport} />}
+                {view === 'Analytics' && (user?.role === 'admin'
+                  ? <Analytics reports={reports} stats={stats} />
+                  : (
+                    <div className="page-wrap">
+                      <div className="panel empty-state">
+                        <span><ShieldCheck size={20} /></span>
+                        <b>Administrator access required</b>
+                        <p>Full analytics and operations insights are restricted to EcoReport administrators.</p>
+                        <button className="button button-dark" onClick={() => openAuth('admin-login')}>Admin Login</button>
+                      </div>
+                    </div>
+                  ))}
+                {view === 'Notifications' && <NotificationsView reports={reports} />}
+                {view === 'About EcoReport' && <SdgPage />}
+                {view === 'SDG Goals' && <SdgPage />}
+              </div>
+            )}
           </motion.div>
         </main>
+
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <div className="footer-grid">
+              <div className="footer-brand-block">
+                <button className="footer-brand" onClick={() => go('Home')} aria-label="EcoReport home">
+                  <span className="brand-mark"><Leaf size={17} strokeWidth={2.1} /></span>
+                  <span className="brand-wordmark">EcoReport</span>
+                </button>
+                <p>A civic environmental registry turning neighborhood observations into verified, transparent local action across India.</p>
+              </div>
+              <div className="footer-col">
+                <h4>Platform</h4>
+                <button onClick={() => go('Home')}>Home</button>
+                <button onClick={() => go('Reports')}>Community Feed</button>
+                <button onClick={() => go('Map')}>Issue Map</button>
+                <button onClick={() => go('Notifications')}>Activity Updates</button>
+              </div>
+              <div className="footer-col">
+                <h4>Participate</h4>
+                <button onClick={() => go('Report an Issue')}>Report an Issue</button>
+                <button onClick={() => go('Dashboard')}>Dashboard</button>
+                {!user && <button onClick={() => openAuth('user-login')}>Citizen Sign In</button>}
+                {!user && <button onClick={() => openAuth('signup')}>Create Account</button>}
+                {user?.role === 'admin' && <button onClick={() => go('Analytics')}>Analytics</button>}
+              </div>
+              <div className="footer-col">
+                <h4>Alignment</h4>
+                <button onClick={() => go('About EcoReport')}>UN SDG 11 &amp; SDG 13</button>
+                <p>Supporting sustainable cities, climate resilience, and open environmental accountability.</p>
+              </div>
+            </div>
+            <div className="footer-bottom">
+              <span>© 2026 EcoReport · Civic Environmental Registry</span>
+              <span>36 States &amp; Union Territories · Aligned with UN SDG 11 &amp; 13</span>
+            </div>
+          </div>
+        </footer>
+
+        <AnimatePresence>
+          {authOpen && (
+            <AuthModal
+              mode={authMode}
+              setMode={m => { setAuthMode(m); setAuthError('') }}
+              busy={authBusy}
+              error={authError}
+              apiReady={apiConfigured}
+              onClose={() => setAuthOpen(false)}
+              onSubmit={submitAuth}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {detail && (
+            <ReportModal
+              report={detail}
+              canModerate={user?.role === 'admin'}
+              onVerify={toggleVerify}
+              onClose={() => setDetail(null)}
+              onStatus={(s, note, photo) => setStatus(detail, s, note, photo)}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {toast && (
+            <motion.div className="toast" role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}>
+              <CheckCircle2 size={17} />{toast}
+              <button onClick={() => setToast('')} aria-label="Dismiss"><X size={15} /></button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-
-      <footer className="site-footer">
-        <span>© 2026 EcoReport · Civic Environmental Registry</span>
-        <span>Aligned with UN SDG 11 &amp; SDG 13</span>
-      </footer>
-
-      <AnimatePresence>
-        {authOpen && (
-          <AuthModal
-            mode={authMode}
-            setMode={m => { setAuthMode(m); setAuthError('') }}
-            busy={authBusy}
-            error={authError}
-            apiReady={apiConfigured}
-            onClose={() => setAuthOpen(false)}
-            onSubmit={submitAuth}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {detail && (
-          <ReportModal
-            report={detail}
-            canModerate={user?.role === 'admin'}
-            onVerify={toggleVerify}
-            onClose={() => setDetail(null)}
-            onStatus={(s, note, photo) => setStatus(detail, s, note, photo)}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {toast && (
-          <motion.div className="toast" role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}>
-            <CheckCircle2 size={17} />{toast}
-            <button onClick={() => setToast('')} aria-label="Dismiss"><X size={15} /></button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+    </MotionConfig>
   )
 }
 
@@ -664,171 +777,284 @@ function Home({ reports, stats, isAdmin, onNavigate, onOpenReport }: {
   onNavigate: (v: View) => void
   onOpenReport: (r: Report) => void
 }) {
+  const featuredReport = reports.find(r => Boolean(r.resolution_photo_url)) || reports.find(r => Boolean(r.photo_url)) || reports[0]
+  const secondaryReports = reports.filter(r => r.id !== featuredReport?.id).slice(0, 4)
+  const totalVerifications = reports.reduce((sum, r) => sum + (r.verifications_count ?? 0), 0)
+  const resolutionRate = stats.total ? Math.round((stats.resolved / stats.total) * 100) : 0
+
   return (
     <>
-      <section className="hero-section">
-        <motion.div className="hero-copy" variants={stagger} initial="hidden" animate="show">
-          <motion.div className="hero-kicker" variants={fadeUp}>
-            <span>Civic Environmental Registry</span>
-            <span aria-hidden="true">·</span>
-            <span>India Network</span>
-          </motion.div>
-          <motion.h1 variants={fadeUp}>Your neighborhood.<br /><em>Your voice.</em></motion.h1>
-          <motion.p variants={fadeUp}>
-            Document environmental concerns with exact GPS coordinates, monitor municipal progress, and build transparent neighborhood accountability.
-          </motion.p>
-          <motion.div className="hero-buttons" variants={fadeUp}>
-            <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-dark" onClick={() => onNavigate('Report an Issue')}>
-              Report an Issue <ArrowRight size={16} />
-            </motion.button>
-            <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-plain" onClick={() => onNavigate('Map')}>
-              <MapPin size={16} /> Explore Issue Map
-            </motion.button>
-          </motion.div>
-          <motion.div className="hero-metrics-inline" variants={fadeUp}>
-            <div><b>36</b><span>States &amp; UTs mapped</span></div>
-            <div><b>GPS</b><span>Coordinate pinning</span></div>
-            <div><b>SDG 11 &amp; 13</b><span>Civic alignment</span></div>
-          </motion.div>
-        </motion.div>
+      {/* 1. Cinematic Full-Bleed Hero */}
+      <section className="cinema-hero">
+        <div className="cinema-hero-bg" aria-hidden="true">
+          <img
+            src={heroCityImg}
+            alt="Tree-lined sustainable neighborhood boulevard at golden hour"
+            className="cinema-hero-img"
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+          />
+        </div>
+        <div className="cinema-hero-scrim" aria-hidden="true" />
 
-        <motion.div
-          className="hero-media"
-          initial={{ opacity: 0, y: 14, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        >
-          <MediaFrame src={heroCityImg} alt="Tree-lined sustainable neighborhood boulevard at golden hour" className="hero-photo-wrap" loading="eager" priority>
-            <div className="media-scrim" />
-            <div className="hero-media-caption">
-              <div className="hero-caption-meta">
-                <span>Mumbai Urban Ward</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{stats.total} Reports Logged</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{stats.resolved} Resolved</span>
+        <div className="cinema-hero-inner">
+          <motion.div className="cinema-hero-copy" variants={stagger} initial="hidden" animate="show">
+            <motion.div className="eyebrow eyebrow-light" variants={fadeUp}>
+              Environmental Stewardship Registry
+            </motion.div>
+            <motion.h1 variants={fadeUp}>
+              Protecting shared places,<br />one <em>verified</em> report at a time.
+            </motion.h1>
+            <motion.p variants={fadeUp}>
+              Document local environmental concerns with exact GPS coordinates, rally neighbor verification, and track transparent cleanup outcomes across your city.
+            </motion.p>
+            <motion.div className="hero-buttons" variants={fadeUp}>
+              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-gold" onClick={() => onNavigate('Report an Issue')}>
+                Report an Issue <ArrowRight size={16} />
+              </motion.button>
+              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-ivory-outline" onClick={() => onNavigate('Map')}>
+                <MapPin size={16} /> Explore Issue Map
+              </motion.button>
+            </motion.div>
+          </motion.div>
+
+          <motion.div
+            className="hero-meta-bar"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <div className="hero-meta-items">
+              <div className="hero-meta-item">
+                <b className="tabular-nums">36 States &amp; UTs</b>
+                <span>National monitoring coverage</span>
               </div>
-              <b>Verified neighborhood reporting in action</b>
-              <p>Citizens document waste, water, air, and canopy conditions directly to the shared registry.</p>
+              <div className="hero-meta-item">
+                <b className="tabular-nums">{stats.total} Reports</b>
+                <span>Logged in the public registry</span>
+              </div>
+              <div className="hero-meta-item">
+                <b className="tabular-nums">{resolutionRate}% Resolved</b>
+                <span>Verified completion rate</span>
+              </div>
             </div>
-          </MediaFrame>
-        </motion.div>
+            <span className="hero-caption-note">
+              <ShieldCheck size={15} /> Aligned with UN SDG 11 &amp; SDG 13
+            </span>
+          </motion.div>
+        </div>
       </section>
 
-      <motion.section
-        className="kpi-strip"
-        aria-label="Community statistics"
-        variants={stagger}
-        initial="hidden"
-        whileInView="show"
-        viewport={{ once: true, amount: 0.2 }}
-      >
-        <StatTile label="Reports Shared" value={stats.total} icon={FileText} tone="green" detail="Logged in registry" />
-        <StatTile label="Pending Review" value={stats.pending} icon={Clock3} tone="gold" detail="Awaiting assignment" />
-        <StatTile label="In Progress" value={stats.progress} icon={Activity} tone="blue" detail="Active field action" />
-        <StatTile label="Resolved" value={stats.resolved} icon={CheckCircle2} tone="green" detail="Verified completion" />
-      </motion.section>
+      {/* 2. Impact Statistics Band */}
+      <section className="impact-band" aria-label="Community impact statistics">
+        <div className="section-container impact-inner">
+          <div className="impact-header">
+            <div>
+              <span className="eyebrow">Community Impact</span>
+              <h2>Measured civic follow-through</h2>
+            </div>
+            <p>Live registry metrics reflecting citizen reports, neighbor verifications, and field resolutions.</p>
+          </div>
+          <motion.div
+            className="impact-strip"
+            variants={stagger}
+            initial="hidden"
+            whileInView="show"
+            viewport={{ once: true, amount: 0.15 }}
+          >
+            <motion.div className="impact-metric" variants={fadeUp}>
+              <div className="impact-metric-top"><span>Reports Logged</span><FileText size={16} /></div>
+              <span className="impact-value tabular-nums"><AnimatedCount value={stats.total} /></span>
+              <span className="impact-caption">Active public submissions</span>
+            </motion.div>
+            <motion.div className="impact-metric" variants={fadeUp}>
+              <div className="impact-metric-top"><span>Verifications</span><ThumbsUp size={16} /></div>
+              <span className="impact-value tabular-nums"><AnimatedCount value={totalVerifications} /></span>
+              <span className="impact-caption">Neighbor confirmations</span>
+            </motion.div>
+            <motion.div className="impact-metric" variants={fadeUp}>
+              <div className="impact-metric-top"><span>In Progress</span><Activity size={16} /></div>
+              <span className="impact-value tabular-nums"><AnimatedCount value={stats.progress} /></span>
+              <span className="impact-caption">Awaiting field completion</span>
+            </motion.div>
+            <motion.div className="impact-metric" variants={fadeUp}>
+              <div className="impact-metric-top"><span>Resolved</span><CheckCircle2 size={16} /></div>
+              <span className="impact-value tabular-nums"><AnimatedCount value={stats.resolved} /></span>
+              <span className="impact-caption">Closed with audit trail</span>
+            </motion.div>
+          </motion.div>
+        </div>
+      </section>
 
-      <motion.section
-        className="home-lower"
-        initial={{ opacity: 0, y: 16 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      >
-        <div className="home-recent panel">
+      {/* 3. Recent Environmental Reports */}
+      <section className="editorial-reports">
+        <div className="section-container">
           <div className="section-head">
             <div>
-              <div className="eyebrow">Recent Activity</div>
-              <h2>Latest neighborhood reports</h2>
+              <span className="eyebrow">Recent Activity</span>
+              <h2>Latest environmental reports</h2>
             </div>
-            <button className="link-button" onClick={() => onNavigate('Reports')}>View all <ArrowRight size={15} /></button>
+            <button className="link-button" onClick={() => onNavigate('Reports')}>
+              View community feed <ArrowRight size={15} />
+            </button>
           </div>
-          <div className="recent-list">
-            {reports.slice(0, 4).map(r => <ReportRow key={r.id} report={r} onClick={() => onOpenReport(r)} />)}
-          </div>
-        </div>
 
-        <aside className="home-cta panel">
-          <MediaFrame src={civicInspectionImg} alt="Environmental specialists inspecting park sorting stations" className="cta-photo-wrap">
-            <div className="media-scrim" />
-            <div className="cta-photo-label">Field Inspection</div>
-          </MediaFrame>
-          <div className="cta-body">
-            <span className="eyebrow">Field Submission</span>
-            <h3>Notice an issue? Make it visible.</h3>
-            <p>Submit a verified location pin, severity level, and photo evidence in under a minute.</p>
-            <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-dark" onClick={() => onNavigate('Report an Issue')}>
-              Submit a Report <ArrowRight size={16} />
-            </motion.button>
-          </div>
-        </aside>
-      </motion.section>
+          <motion.div
+            className="reports-editorial-grid"
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {featuredReport && (
+              <button className="featured-report" onClick={() => onOpenReport(featuredReport)}>
+                <div className="featured-report-media">
+                  <MediaFrame
+                    src={featuredReport.resolution_photo_url ? mediaUrl(featuredReport.resolution_photo_url) : featuredReport.photo_url ? mediaUrl(featuredReport.photo_url) : civicInspectionImg}
+                    alt={`${featuredReport.type} concern in ${featuredReport.location}`}
+                    loading="lazy"
+                  >
+                    <div className="media-scrim" />
+                  </MediaFrame>
+                </div>
+                <div className="featured-report-body">
+                  <div className="featured-report-meta">
+                    <span className="eyebrow eyebrow-plain tabular-nums">
+                      {featuredReport.id}{featuredReport.resolution_photo_url ? ' · Before & After Proof' : ''}
+                    </span>
+                    <StatusLabel status={featuredReport.status} />
+                  </div>
+                  <h3>{featuredReport.type} concern — {featuredReport.location.split(',')[0]}</h3>
+                  <p>{featuredReport.description}</p>
+                  <div className="featured-report-foot">
+                    <span className="featured-report-loc"><MapPin size={14} /> {featuredReport.location}</span>
+                    <span className="row-verify-chip tabular-nums"><ThumbsUp size={12} /> {featuredReport.verifications_count ?? 0} verified</span>
+                  </div>
+                </div>
+              </button>
+            )}
 
-      <motion.section
-        className="workflow-showcase"
-        initial={{ opacity: 0, y: 16 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      >
-        <div className="workflow-left">
-          <div className="section-head">
-            <div>
-              <div className="eyebrow">Workflow</div>
-              <h2>From observation to civic resolution</h2>
+            <div className="editorial-list-panel">
+              {secondaryReports.map(r => (
+                <ReportRow key={r.id} report={r} onClick={() => onOpenReport(r)} />
+              ))}
             </div>
-          </div>
-          <div className="how-steps">
-            <Step number="01" icon={Search} title="Document" text="Capture a local waste, water, air, or canopy concern with clear field details." />
-            <Step number="02" icon={MapPin} title="Pinpoint" text="Attach exact GPS coordinates or a Google Maps location for accurate dispatch." />
-            <Step number="03" icon={Activity} title="Track" text="Follow timestamped status transitions from intake through verified resolution." />
-          </div>
+          </motion.div>
         </div>
+      </section>
 
-        <div className="spotlight-card panel">
-          <MediaFrame src={waterfrontImg} alt="Restored urban lakefront promenade surrounded by native trees" className="spotlight-photo">
-            <div className="media-scrim" />
-            <div className="spotlight-overlay">
-              <div className="hero-caption-meta">
-                <span>SDG 11 · SDG 13</span>
-                <span aria-hidden="true">·</span>
-                <span>Urban Resilience</span>
+      {/* 4. Reporting Process Section */}
+      <section className="process-band">
+        <div className="section-container process-grid">
+          <motion.div
+            className="process-copy"
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <span className="eyebrow">How It Works</span>
+            <h2>From observation to verified cleanup</h2>
+            <p className="process-lead">
+              Every submission moves through a transparent civic workflow—giving neighbors visibility and officials exact location evidence.
+            </p>
+            <div className="process-steps">
+              <div className="process-step">
+                <span className="process-num tabular-nums">01</span>
+                <div>
+                  <h3>Document</h3>
+                  <p>Describe the waste, water, air, or canopy concern and attach clear field photo evidence.</p>
+                </div>
               </div>
-              <h3>Cleaner shared spaces start with transparent data.</h3>
-              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="spotlight-link" onClick={() => onNavigate(isAdmin ? 'Analytics' : 'Map')}>
-                {isAdmin ? 'Inspect analytics' : 'Explore issue map'} <ArrowUpRight size={15} />
+              <div className="process-step">
+                <span className="process-num tabular-nums">02</span>
+                <div>
+                  <h3>Pinpoint</h3>
+                  <p>Capture exact device GPS coordinates or place a marker directly on the interactive map.</p>
+                </div>
+              </div>
+              <div className="process-step">
+                <span className="process-num tabular-nums">03</span>
+                <div>
+                  <h3>Verify &amp; Track</h3>
+                  <p>Neighbors confirm active issues while administrators publish before-and-after cleanup proof.</p>
+                </div>
+              </div>
+            </div>
+            <div className="process-cta">
+              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-dark" onClick={() => onNavigate('Report an Issue')}>
+                Submit a Report <ArrowRight size={16} />
               </motion.button>
             </div>
-          </MediaFrame>
+          </motion.div>
+
+          <motion.div
+            className="process-media"
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <MediaFrame src={civicInspectionImg} alt="Field specialists inspecting urban sorting stations" loading="lazy">
+              <div className="media-scrim" />
+              <div className="process-media-caption">
+                <small>Field Accountability</small>
+                <b>Every report carries a timestamped audit trail.</b>
+              </div>
+            </MediaFrame>
+          </motion.div>
         </div>
-      </motion.section>
+      </section>
+
+      {/* 5. Urban Resilience Spotlight */}
+      <section className="spotlight-band">
+        <div className="section-container spotlight-grid">
+          <motion.div
+            className="spotlight-media"
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <MediaFrame src={waterfrontImg} alt="Restored urban waterfront promenade lined with native trees" loading="lazy" />
+          </motion.div>
+          <motion.div
+            className="spotlight-copy"
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.4, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <span className="eyebrow eyebrow-light">National Coverage</span>
+            <h2>Cleaner shared spaces begin with open environmental data.</h2>
+            <p>
+              Explore regional priorities across 36 Indian states and union territories, inspect neighborhood hotspots, and follow resolution progress backed by citizen verification.
+            </p>
+            <div className="spotlight-actions">
+              <motion.button whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} className="button button-gold" onClick={() => onNavigate(isAdmin ? 'Analytics' : 'Map')}>
+                {isAdmin ? 'Inspect Analytics' : 'Explore Issue Map'} <ArrowUpRight size={16} />
+              </motion.button>
+              <button className="button button-ivory-outline" onClick={() => onNavigate('About EcoReport')}>
+                Our SDG Alignment
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      </section>
     </>
   )
 }
 
 function StatTile({ label, value, icon: Icon, tone, detail }: { label: string; value: number; icon: LucideIcon; tone: string; detail?: string }) {
   return (
-    <motion.div className="stat-tile" variants={fadeUp} whileHover={{ y: -3, transition: { duration: 0.18 } }}>
+    <motion.div className="stat-tile" variants={fadeUp} whileHover={{ y: -2, transition: { duration: 0.18 } }}>
       <div className="stat-tile-top">
         <span className="stat-name">{label}</span>
         <span className={`stat-icon ${tone}`}><Icon size={16} /></span>
       </div>
       <span className="stat-value tabular-nums"><AnimatedCount value={value} /></span>
       {detail && <span className="stat-detail">{detail}</span>}
-    </motion.div>
-  )
-}
-
-function Step({ number, icon: Icon, title, text }: { number: string; icon: LucideIcon; title: string; text: string }) {
-  return (
-    <motion.div className="step-card" whileHover={{ y: -3, transition: { duration: 0.18 } }}>
-      <div className="step-top">
-        <span className="tabular-nums">{number}.</span>
-        <Icon size={17} />
-      </div>
-      <h3>{title}</h3>
-      <p>{text}</p>
     </motion.div>
   )
 }
@@ -1120,7 +1346,7 @@ function LocationPickerMap({ coordinates, onPick }: {
           <CircleMarker
             center={[coordinates.latitude, coordinates.longitude]}
             radius={9}
-            pathOptions={{ color: '#09261c', weight: 2.5, fillColor: '#166e4b', fillOpacity: 0.9 }}
+            pathOptions={{ color: '#0E281D', weight: 2.5, fillColor: '#B49A60', fillOpacity: 0.95 }}
           />
         )}
       </MapContainer>
@@ -1651,7 +1877,7 @@ function StateBoundaryLayer({ selectedState, onSelect }: { selectedState?: strin
       style={feature => {
         const rawName = feature?.properties?.st_nm || feature?.properties?.NAME_1 || ''
         const stateName = stateNameAliases[rawName] || rawName
-        return { color: stateName === selectedState ? '#0f3a2b' : '#4b5961', weight: stateName === selectedState ? 2.4 : 1.1, fillColor: '#ffffff', fillOpacity: stateName === selectedState ? .12 : 0 }
+        return { color: stateName === selectedState ? '#163B2B' : '#526158', weight: stateName === selectedState ? 2.4 : 1.0, fillColor: stateName === selectedState ? '#A8B89A' : '#F6F2E8', fillOpacity: stateName === selectedState ? 0.22 : 0 }
       }}
       onEachFeature={(feature, layer) => {
         const rawName = feature.properties?.st_nm || feature.properties?.NAME_1 || 'India'
@@ -1659,8 +1885,8 @@ function StateBoundaryLayer({ selectedState, onSelect }: { selectedState?: strin
         const issue = nationalIssues.find(item => item.state === stateName)
         layer.bindTooltip(`<b>${stateName}</b><br />${issue?.issue || 'No issue summary'}`, { sticky: true, permanent: zoom >= 8, direction: 'top', className: 'state-tooltip' })
         layer.on({
-          mouseover: event => event.target.setStyle({ weight: 2.4, color: '#0f3a2b', fillOpacity: .18 }),
-          mouseout: event => event.target.setStyle({ weight: stateName === selectedState ? 2.4 : 1.1, color: stateName === selectedState ? '#0f3a2b' : '#4b5961', fillOpacity: stateName === selectedState ? .12 : 0 }),
+          mouseover: event => event.target.setStyle({ weight: 2.4, color: '#163B2B', fillColor: '#A8B89A', fillOpacity: 0.26 }),
+          mouseout: event => event.target.setStyle({ weight: stateName === selectedState ? 2.4 : 1.0, color: stateName === selectedState ? '#163B2B' : '#526158', fillColor: stateName === selectedState ? '#A8B89A' : '#F6F2E8', fillOpacity: stateName === selectedState ? 0.22 : 0 }),
           click: () => {
             const b = (layer as unknown as { getBounds: () => { getSouth: () => number; getWest: () => number; getNorth: () => number; getEast: () => number } }).getBounds()
             onSelect(stateName, [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]])
@@ -1676,7 +1902,7 @@ function CityLayer({ level, state, onSelect }: { level: 'india' | 'state' | 'cit
   return (
     <>
       {cityPoints.filter(city => city.state === state).map(city => (
-        <CircleMarker key={`${city.state}-${city.city}`} center={[city.latitude, city.longitude]} radius={city.reportCount > 0 ? 13 : 9} pathOptions={{ color: '#fff', weight: 2, fillColor: '#2c698a', fillOpacity: .95 }} eventHandlers={{ click: () => onSelect(city.city) }}>
+        <CircleMarker key={`${city.state}-${city.city}`} center={[city.latitude, city.longitude]} radius={city.reportCount > 0 ? 13 : 9} pathOptions={{ color: '#FCF9F2', weight: 2, fillColor: '#163B2B', fillOpacity: 0.95 }} eventHandlers={{ click: () => onSelect(city.city) }}>
           <Popup>
             <div className="map-popup">
               <b>{city.city}</b>
@@ -1709,7 +1935,7 @@ function IssueMarkers({ issues, onOpen }: { issues: EnvironmentalIssue[]; onOpen
   return (
     <>
       {clusters.map(cluster => (
-        <CircleMarker key={cluster.items.map(item => item.id).join('-')} center={[cluster.lat, cluster.lng]} radius={cluster.items.length > 1 ? 15 : 8} pathOptions={{ color: '#fff', weight: 2, fillColor: cluster.items.length > 1 ? '#173f63' : cluster.items[0].category === 'Air Pollution' ? '#c94c42' : '#2c698a', fillOpacity: .96 }} eventHandlers={{ click: () => cluster.items.length === 1 && onOpen(cluster.items[0]) }}>
+        <CircleMarker key={cluster.items.map(item => item.id).join('-')} center={[cluster.lat, cluster.lng]} radius={cluster.items.length > 1 ? 15 : 8} pathOptions={{ color: '#FCF9F2', weight: 2, fillColor: cluster.items.length > 1 ? '#0E281D' : cluster.items[0].category === 'Air Pollution' ? '#9B3C2B' : cluster.items[0].category === 'Garbage' ? '#B49A60' : cluster.items[0].category === 'Water Pollution' ? '#2C5F6E' : '#163B2B', fillOpacity: 0.95 }} eventHandlers={{ click: () => cluster.items.length === 1 && onOpen(cluster.items[0]) }}>
           <Popup>{cluster.items.length > 1 ? <div className="map-popup"><b>{cluster.items.length} issue reports</b><span>Zoom in to inspect exact road locations.</span></div> : <IssuePopup issue={cluster.items[0]} />}</Popup>
         </CircleMarker>
       ))}
@@ -1764,10 +1990,11 @@ function StateDetail({ state, reports, onClose }: { state: StateIssueData; repor
 
 const tooltipStyle = {
   borderRadius: 10,
-  border: '1px solid #dfe7e1',
-  background: '#ffffff',
+  border: '1px solid #DFD9CA',
+  background: '#FCF9F2',
   fontSize: 12,
-  color: '#0f3a2b',
+  color: '#163B2B',
+  boxShadow: '0 8px 24px rgba(22, 59, 43, 0.1)',
 }
 
 function Analytics({ reports, stats }: { reports: Report[]; stats: { total: number; pending: number; progress: number; resolved: number } }) {
@@ -1796,11 +2023,11 @@ function Analytics({ reports, stats }: { reports: Report[]; stats: { total: numb
           <div className="rechart-wrap">
             <ResponsiveContainer width="100%" height={260}>
               <BarChart data={cats} barSize={28}>
-                <CartesianGrid stroke="#e8eeea" vertical={false} />
-                <XAxis dataKey="type" tick={{ fill: '#53675e', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fill: '#53675e', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <CartesianGrid stroke="#E6E0D3" vertical={false} />
+                <XAxis dataKey="type" tick={{ fill: '#4D5B53', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} domain={[0, 'dataMax + 1']} tick={{ fill: '#4D5B53', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} />
-                <Bar dataKey="count" radius={[8, 8, 4, 4]}>
+                <Bar dataKey="count" radius={[6, 6, 2, 2]}>
                   {cats.map(c => <Cell key={c.type} fill={c.fill} />)}
                 </Bar>
               </BarChart>
@@ -1819,17 +2046,17 @@ function Analytics({ reports, stats }: { reports: Report[]; stats: { total: numb
               <AreaChart data={statusTrend}>
                 <defs>
                   <linearGradient id="ecoFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#166e4b" stopOpacity={0.28} />
-                    <stop offset="100%" stopColor="#166e4b" stopOpacity={0.02} />
+                    <stop offset="0%" stopColor="#163B2B" stopOpacity={0.28} />
+                    <stop offset="100%" stopColor="#163B2B" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="name" tick={{ fill: '#53675e', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" interval={0} padding={{ left: 24, right: 24 }} tick={{ fill: '#4D5B53', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} />
-                <Area type="monotone" dataKey="value" stroke="#166e4b" strokeWidth={2.5} fill="url(#ecoFill)" />
+                <Area type="monotone" dataKey="value" stroke="#163B2B" strokeWidth={2.5} fill="url(#ecoFill)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-          <p className="tabular-nums"><b>{stats.resolved} reports resolved</b> out of {stats.total} total reports.</p>
+          <p className="tabular-nums"><b>{stats.resolved} {stats.resolved === 1 ? 'report' : 'reports'} resolved</b> out of {stats.total} total reports.</p>
         </section>
       </div>
     </div>
@@ -2006,9 +2233,6 @@ function ReportModal({ report, canModerate, onVerify, onClose, onStatus }: {
           <span className="eyebrow tabular-nums">Report {report.id}</span>
           <StatusLabel status={report.status} />
         </div>
-        <div className="detail-actions">
-          {report.gmaps_url && <a className="button button-plain button-small" href={report.gmaps_url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Open in Google Maps</a>}
-        </div>
         <div className="detail-title-line">
           <span className={`issue-symbol issue-${report.type.toLowerCase()}`}><IssueGlyph type={report.type} /></span>
           <div>
@@ -2079,15 +2303,18 @@ function ReportModal({ report, canModerate, onVerify, onClose, onStatus }: {
         ) : null}
 
         <div className="detail-location">
-          <MapPin size={17} />
-          <span>
-            <b>{report.location}</b>
-            <small className="tabular-nums">
-              {report.latitude != null && report.longitude != null
-                ? `Verified GPS: ${Number(report.latitude).toFixed(5)}, ${Number(report.longitude).toFixed(5)}`
-                : 'Approximate location provided'}
-            </small>
-          </span>
+          <div className="detail-location-main">
+            <MapPin size={17} />
+            <span>
+              <b>{report.location}</b>
+              <small className="tabular-nums">
+                {report.latitude != null && report.longitude != null
+                  ? `Verified GPS: ${Number(report.latitude).toFixed(5)}, ${Number(report.longitude).toFixed(5)}`
+                  : 'Approximate location provided'}
+              </small>
+            </span>
+          </div>
+          {report.gmaps_url && <a className="button button-plain button-small" href={report.gmaps_url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open Map</a>}
         </div>
         <div className="timeline-head">
           <h3>Status timeline</h3>
