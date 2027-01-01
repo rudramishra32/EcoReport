@@ -16,6 +16,8 @@
   background: #102c20;
   border-bottom: 1px solid #365241;
   box-shadow: 0 8px 30px rgba(9, 29, 20, .16);
+  /* Switch surface and text colors together to maintain contrast during navigation. */
+  transition: box-shadow .18s ease;
 }
 .workspace-nav .brand { color: #fff8e9; }
 .workspace-nav .brand-mark { background: #244633; color: #d5bd82; border-color: #7a8058; }
