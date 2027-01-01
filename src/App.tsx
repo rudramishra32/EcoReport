@@ -2,14 +2,11 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, 
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, ZoomControl, useMap, useMapEvents } from 'react-leaflet'
 import type { GeoJsonObject } from 'geojson'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
-import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from 'recharts'
 import 'leaflet/dist/leaflet.css'
 import './map.css'
 import {
   Activity, AlertCircle, ArrowRight, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Camera, Check, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, Leaf, LogIn, LogOut, MapPin, Menu,
+  CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, House, Leaf, LogIn, LogOut, MapPin, Menu,
   Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, ThumbsUp, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
 } from 'lucide-react'
 import heroCityImg from './assets/images/hero_green_city_1797499401092.jpg'
@@ -34,6 +31,11 @@ const baseTopNav: { label: string; view: View; adminOnly?: boolean }[] = [
   { label: 'Notifications', view: 'Notifications' },
   { label: 'About', view: 'About EcoReport' },
 ]
+
+const workspaceNavIcons: Partial<Record<View, LucideIcon>> = {
+  Home: House, Dashboard: Activity, Reports: FileText, Map: MapPin, Analytics: BarChart3,
+  Notifications: Bell, 'About EcoReport': Leaf,
+}
 
 const issueTypes = ['Waste', 'Water', 'Air', 'Noise', 'Trees', 'Drainage', 'Other']
 const statusClass: Record<ReportStatus, string> = { Pending: 'pending', 'In Progress': 'progress', Resolved: 'resolved' }
@@ -228,13 +230,46 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      if (detail) setDetail(null)
-      else if (authOpen) setAuthOpen(false)
+      if (authOpen) setAuthOpen(false)
+      else if (detail) setDetail(null)
       else if (mobileNav) setMobileNav(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [detail, authOpen, mobileNav])
+
+  // Keep keyboard focus within the topmost dialog, and return it when closed.
+  const activeDialog = authOpen ? 'auth' : detail ? 'detail' : null
+  useEffect(() => {
+    if (!activeDialog) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const dialog = document.querySelector<HTMLElement>(activeDialog === 'auth' ? '.auth-modal' : '.detail-modal')
+    if (!dialog) return
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const frame = requestAnimationFrame(() => dialog.focus())
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const items = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')]
+        .filter(item => item.offsetParent !== null && item.getAttribute('aria-hidden') !== 'true')
+      if (!items.length) { event.preventDefault(); return }
+      const first = items[0], last = items[items.length - 1]
+      if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus()
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus()
+      }
+    }
+    document.addEventListener('keydown', trap)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', trap)
+      document.body.style.overflow = overflow
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [activeDialog])
 
   const visibleTopNav = useMemo(
     () => baseTopNav.filter(item => !item.adminOnly || user?.role === 'admin'),
@@ -484,23 +519,23 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="app-shell">
-        <header className={`topbar ${overHero ? 'over-hero' : 'scrolled'}`}>
+      <div className={`app-shell${view !== 'Home' ? ' workspace-shell' : ''}`}>
+        <header className={`topbar ${overHero ? 'over-hero' : 'scrolled'}${view !== 'Home' ? ' workspace-nav' : ''}`}>
           <button className="brand" onClick={() => go('Home')} aria-label="EcoReport home">
             <span className="brand-mark"><Leaf size={17} strokeWidth={2.1} /></span>
             <span className="brand-wordmark">EcoReport</span>
           </button>
 
           <nav className="topnav" aria-label="Main navigation">
-            {visibleTopNav.map(({ label, view: target }) => (
-              <button
-                key={label}
-                className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
-                onClick={() => go(target)}
-              >
-                {label}
-              </button>
-            ))}
+            {visibleTopNav.map(({ label, view: target }) => {
+              const Icon = workspaceNavIcons[target]
+              const active = view === target || (target === 'About EcoReport' && view === 'SDG Goals')
+              return (
+                <button key={label} className={active ? 'nav-active' : ''} aria-current={active ? 'page' : undefined} onClick={() => go(target)}>
+                  {view !== 'Home' && Icon && <Icon size={14} aria-hidden="true" />}{label}
+                </button>
+              )
+            })}
           </nav>
 
           <div className="top-actions">
@@ -528,6 +563,7 @@ export default function App() {
               onClick={() => setMobileNav(open => !open)}
               aria-label="Toggle navigation"
               aria-expanded={mobileNav}
+              aria-controls="mobile-navigation"
             >
               {mobileNav ? <X size={19} /> : <Menu size={19} />}
             </button>
@@ -537,7 +573,8 @@ export default function App() {
         <AnimatePresence>
           {mobileNav && (
             <motion.div
-              className="mobile-drawer"
+              id="mobile-navigation"
+              className={`mobile-drawer${view !== 'Home' ? ' workspace-drawer' : ''}`}
               initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
@@ -549,6 +586,7 @@ export default function App() {
                   <button
                     key={label}
                     className={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'nav-active' : ''}
+                    aria-current={view === target || (target === 'About EcoReport' && view === 'SDG Goals') ? 'page' : undefined}
                     onClick={() => go(target)}
                   >
                     <span>{label}</span>
@@ -685,7 +723,7 @@ export default function App() {
           )}
         </AnimatePresence>
         <AnimatePresence>
-          {detail && (
+          {detail && !authOpen && (
             <ReportModal
               report={detail}
               canModerate={user?.role === 'admin'}
@@ -711,12 +749,12 @@ export default function App() {
 function PageTitle({ eyebrow, title, text, action }: { eyebrow?: string; title: string; text?: string; action?: ReactNode }) {
   return (
     <motion.div className="page-heading" variants={fadeUp} initial="hidden" animate="show">
-      <div>
+      <div className="page-heading-copy">
         {eyebrow && <div className="eyebrow">{eyebrow}</div>}
         <h1>{title}</h1>
         {text && <p>{text}</p>}
       </div>
-      {action}
+      {action && <div className="page-heading-actions">{action}</div>}
     </motion.div>
   )
 }
@@ -1048,14 +1086,46 @@ function Home({ reports, stats, isAdmin, onNavigate, onOpenReport }: {
 
 function StatTile({ label, value, icon: Icon, tone, detail }: { label: string; value: number; icon: LucideIcon; tone: string; detail?: string }) {
   return (
-    <motion.div className="stat-tile" variants={fadeUp} whileHover={{ y: -2, transition: { duration: 0.18 } }}>
+    <motion.div className={`stat-tile stat-tone-${tone}`} variants={fadeUp}>
       <div className="stat-tile-top">
         <span className="stat-name">{label}</span>
         <span className={`stat-icon ${tone}`}><Icon size={16} /></span>
       </div>
-      <span className="stat-value tabular-nums"><AnimatedCount value={value} /></span>
+      <span className="stat-value tabular-nums">{value}</span>
       {detail && <span className="stat-detail">{detail}</span>}
     </motion.div>
+  )
+}
+
+function StatusBreakdown({ stats }: { stats: { total: number; pending: number; progress: number; resolved: number } }) {
+  const rate = stats.total ? Math.round(stats.resolved / stats.total * 100) : 0
+  const parts = [
+    { label: 'Pending', value: stats.pending, color: STATUS_COLORS.Pending },
+    { label: 'In progress', value: stats.progress, color: STATUS_COLORS['In Progress'] },
+    { label: 'Resolved', value: stats.resolved, color: STATUS_COLORS.Resolved },
+  ]
+  let cursor = 0
+  const arcs = parts.filter(part => part.value > 0).map(part => {
+    const start = cursor
+    cursor += part.value / stats.total * 100
+    return `${part.color} ${start}% ${cursor}%`
+  })
+  const gradient = stats.total > 0 ? `conic-gradient(${arcs.join(', ')})` : undefined
+  return (
+    <div className="status-breakdown">
+      <div className="status-ring" style={{ background: gradient }} aria-hidden="true">
+        <div className="status-ring-center"><b className="tabular-nums">{rate}%</b><span>resolved</span></div>
+      </div>
+      <div className="status-legend">
+        {parts.map(part => (
+          <div className="status-legend-row" key={part.label}>
+            <i className="status-dot" style={{ backgroundColor: part.color }} aria-hidden="true" />
+            <span>{part.label}</span><b className="tabular-nums">{part.value}</b>
+          </div>
+        ))}
+      </div>
+      <p className="status-caption"><b className="tabular-nums">{rate}%</b> resolved · {stats.resolved} of {stats.total} reports completed</p>
+    </div>
   )
 }
 
@@ -1066,12 +1136,6 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport, isPersonal }: {
   onOpenReport: (r: Report) => void
   isPersonal: boolean
 }) {
-  const rate = stats.total ? Math.round(stats.resolved / stats.total * 100) : 0
-  const statusData = [
-    { name: 'Pending', value: stats.pending, fill: STATUS_COLORS.Pending },
-    { name: 'In progress', value: stats.progress, fill: STATUS_COLORS['In Progress'] },
-    { name: 'Resolved', value: stats.resolved, fill: STATUS_COLORS.Resolved },
-  ]
   return (
     <div className="page-wrap">
       <PageTitle
@@ -1100,8 +1164,8 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport, isPersonal }: {
           {reports.length ? reports.slice(0, 4).map(r => <ReportRow key={r.id} report={r} onClick={() => onOpenReport(r)} />) : (
             <div className="empty-state">
               <span><FileText size={20} /></span>
-              <b>No personal reports yet</b>
-              <p>Submit a neighborhood issue or browse verified community reports.</p>
+              <b>{isPersonal ? 'No personal reports yet' : 'No reports in the registry yet'}</b>
+              <p>Submit a neighborhood issue or browse the community feed.</p>
               <button className="link-button" onClick={() => onNavigate('Reports')}>Browse community feed <ArrowRight size={14} /></button>
             </div>
           )}
@@ -1111,18 +1175,7 @@ function Dashboard({ reports, stats, onNavigate, onOpenReport, isPersonal }: {
             <div><span className="eyebrow">Resolution Progress</span><h2>Status breakdown</h2></div>
             <span className="impact-icon"><Leaf size={17} /></span>
           </div>
-          <div className="dash-chart">
-            <ResponsiveContainer width="100%" height={180}>
-              <PieChart>
-                <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={74} paddingAngle={4} stroke="none">
-                  {statusData.map(entry => <Cell key={entry.name} fill={entry.fill} />)}
-                </Pie>
-                <Tooltip contentStyle={tooltipStyle} />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="ring-center"><b className="tabular-nums">{rate}%</b><small>resolved</small></div>
-          </div>
-          <p className="impact-note tabular-nums">{stats.resolved} of {stats.total} reports have been resolved.</p>
+          <StatusBreakdown stats={stats} />
           <button className="link-button" onClick={() => onNavigate('Reports')}>Community feed <ArrowRight size={14} /></button>
         </section>
       </div>
@@ -1509,7 +1562,8 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
         </div>
       )}
       <form className="report-form panel" onSubmit={onSubmit}>
-        <div className="form-intro">
+        <div className="form-intro form-section-heading">
+          <span className="step-number" aria-hidden="true">01</span>
           <div>
             <h2>Issue details</h2>
             <p>Specify the category, severity, and exact GPS location. Attaching a photo helps field verification.</p>
@@ -1520,6 +1574,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
           <label className="field"><span>Severity <i>*</i></span><select name="severity" required defaultValue="Medium"><option>Low</option><option>Medium</option><option>High</option></select></label>
           <label className="field field-full"><span>Description <i>*</i></span><textarea name="description" required minLength={12} maxLength={1000} placeholder="Describe what is happening and any details relevant to field resolution." rows={4} /><small>Keep descriptions factual and avoid sharing private personal information.</small></label>
 
+          <div className="form-section-heading field-full"><span className="step-number" aria-hidden="true">02</span><div><h2>Pin the location</h2><p>Give a precise location to support field review.</p></div></div>
           <div className="field field-full">
             <span>Location or area <i>*</i></span>
             <div className="location-input-row">
@@ -1598,12 +1653,13 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
             </div>
             <small>{gmapsUrl ? <a href={gmapsUrl} target="_blank" rel="noreferrer">Open pinned location in Google Maps</a> : 'Auto-generated when you drop a pin or detect location—or paste any Google Maps link.'}</small>
           </label>
+          <div className="form-section-heading field-full"><span className="step-number" aria-hidden="true">03</span><div><h2>Field evidence</h2><p>Add an observation date and optional photo.</p></div></div>
           <label className="field"><span>Date observed</span><input type="date" name="date" defaultValue={new Date().toISOString().slice(0, 10)} /></label>
           <div className="field"><span>Photo evidence</span><label className="upload-box"><Upload size={17} /><span>{photoName || 'Upload JPG, PNG, or WebP photo'}</span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" onChange={e => setPhotoName(e.target.files?.[0]?.name || '')} /></label></div>
         </div>
         <div className="form-footer"><span><ShieldCheck size={16} /> Reviewed for status updates after submission.</span><button className="button button-dark" disabled={busy}>{busy ? 'Submitting…' : 'Submit Report'} {!busy && <ArrowRight size={16} />}</button></div>
       </form>
-      <p className="form-footnote"><i>*</i> Required fields · Reports should reflect real local environmental concerns.</p>
+      <p className="form-footnote"><i>*</i> Required fields · In the public demo, use synthetic information only.</p>
     </div>
   )
 }
@@ -1673,7 +1729,7 @@ function ReportsView({ reports, user, search, setSearch, status, setStatus, issu
       </div>
       <div className="results-meta">
         <span className="tabular-nums"><b>{reports.length}</b> {reports.length === 1 ? 'report' : 'reports'} in feed</span>
-        <span>Public civic verification feed</span>
+        <span>Community verification feed</span>
       </div>
       <div className="reports-table panel">
         <div className="table-header"><span>Issue</span><span>Location</span><span>Verify</span><span>Status</span><span>Date</span><span /></div>
@@ -1681,12 +1737,9 @@ function ReportsView({ reports, user, search, setSearch, status, setStatus, issu
           <div
             className="table-row"
             key={r.id}
-            role="button"
-            tabIndex={0}
             onClick={() => onOpen(r)}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(r) } }}
           >
-            <span className="table-issue">
+            <button type="button" className="table-issue table-issue-button" onClick={e => { e.stopPropagation(); onOpen(r) }} aria-label={`Open report ${r.id}`}>
               <span className={`issue-symbol issue-${r.type.toLowerCase()}`}><IssueGlyph type={r.type} /></span>
               <span>
                 <b>
@@ -1695,7 +1748,7 @@ function ReportsView({ reports, user, search, setSearch, status, setStatus, issu
                 </b>
                 <small className="tabular-nums">{r.id} · {r.submitter || 'Community member'} · <span className={`sev-label sev-${r.severity.toLowerCase()}`}>{r.severity}</span></small>
               </span>
-            </span>
+            </button>
             <span className="table-location"><MapPin size={14} />{r.location}</span>
             <span>
               <button
@@ -1785,7 +1838,7 @@ function MapView({ reports, issueType, setIssueType, status, setStatus: _setStat
           <small>{level === 'india' ? '36 states and union territories' : level === 'state' ? 'District and city reporting view' : 'Exact GPS issue locations'}</small>
         </div>
         <label className="gis-search"><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search state, city, area or road" aria-label="Search state, city, area or road" /></label>
-        <label className="select-filter"><Filter size={15} /><select value={issueType} onChange={e => setIssueType(e.target.value)}><option>All issues</option>{['Garbage', 'Air Pollution', 'Water Pollution', 'Illegal Dumping', 'Tree Cutting', 'Noise Pollution'].map(t => <option key={t}>{t}</option>)}</select></label>
+        <label className="select-filter"><Filter size={15} /><select aria-label="Filter map issues" value={issueType} onChange={e => setIssueType(e.target.value)}><option>All issues</option>{['Garbage', 'Air Pollution', 'Water Pollution', 'Illegal Dumping', 'Tree Cutting', 'Noise Pollution'].map(t => <option key={t}>{t}</option>)}</select></label>
         <button className="map-reset" onClick={() => level === 'city' ? (setSelectedCity(null), setLevel('state')) : resetMap()} disabled={level === 'india'}>{level === 'city' ? 'Back to state' : 'India view'}</button>
       </div>
       {searchResults.length > 0 && (
@@ -1988,23 +2041,9 @@ function StateDetail({ state, reports, onClose }: { state: StateIssueData; repor
   )
 }
 
-const tooltipStyle = {
-  borderRadius: 10,
-  border: '1px solid #DFD9CA',
-  background: '#FCF9F2',
-  fontSize: 12,
-  color: '#163B2B',
-  boxShadow: '0 8px 24px rgba(22, 59, 43, 0.1)',
-}
-
 function Analytics({ reports, stats }: { reports: Report[]; stats: { total: number; pending: number; progress: number; resolved: number } }) {
-  const cats = issueTypes.slice(0, 5).map((type, i) => ({ type, count: reports.filter(r => r.type === type).length, fill: CHART_COLORS[i] }))
-  const rate = stats.total ? Math.round(stats.resolved / stats.total * 100) : 0
-  const statusTrend = [
-    { name: 'Pending', value: stats.pending },
-    { name: 'In progress', value: stats.progress },
-    { name: 'Resolved', value: stats.resolved },
-  ]
+  const cats = issueTypes.map((type, i) => ({ type, count: reports.filter(r => r.type === type).length, fill: CHART_COLORS[i % CHART_COLORS.length] }))
+  const maxCount = Math.max(1, ...cats.map(category => category.count))
   return (
     <div className="page-wrap">
       <PageTitle eyebrow="Analytics" title="Community insights" text="Breakdown of submitted reports by category and resolution state." />
@@ -2020,18 +2059,14 @@ function Analytics({ reports, stats }: { reports: Report[]; stats: { total: numb
             <div><span className="eyebrow">Categories</span><h2>Reports by issue type</h2></div>
             <span className="period-label">Active dataset</span>
           </div>
-          <div className="rechart-wrap">
-            <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={cats} barSize={28}>
-                <CartesianGrid stroke="#E6E0D3" vertical={false} />
-                <XAxis dataKey="type" tick={{ fill: '#4D5B53', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} domain={[0, 'dataMax + 1']} tick={{ fill: '#4D5B53', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
-                <Bar dataKey="count" radius={[6, 6, 2, 2]}>
-                  {cats.map(c => <Cell key={c.type} fill={c.fill} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="category-chart" aria-label="Report categories">
+            {cats.map(category => (
+              <div className="category-chart-row" key={category.type}>
+                <span>{category.type}</span>
+                <span className="category-track" aria-hidden="true"><span style={{ width: `${category.count / maxCount * 100}%`, background: category.fill }} /></span>
+                <b className="tabular-nums">{category.count}</b>
+              </div>
+            ))}
           </div>
           <p className="chart-note">Calculated live from currently loaded community report records.</p>
         </section>
@@ -2040,23 +2075,7 @@ function Analytics({ reports, stats }: { reports: Report[]; stats: { total: numb
             <div><span className="eyebrow">Follow-Through</span><h2>Resolution rate</h2></div>
             <span className="rate-icon"><Check size={16} /></span>
           </div>
-          <div className="rate-number tabular-nums">{rate}<small>%</small></div>
-          <div className="rechart-wrap short">
-            <ResponsiveContainer width="100%" height={120}>
-              <AreaChart data={statusTrend}>
-                <defs>
-                  <linearGradient id="ecoFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#163B2B" stopOpacity={0.28} />
-                    <stop offset="100%" stopColor="#163B2B" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="name" interval={0} padding={{ left: 24, right: 24 }} tick={{ fill: '#4D5B53', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
-                <Area type="monotone" dataKey="value" stroke="#163B2B" strokeWidth={2.5} fill="url(#ecoFill)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="tabular-nums"><b>{stats.resolved} {stats.resolved === 1 ? 'report' : 'reports'} resolved</b> out of {stats.total} total reports.</p>
+          <StatusBreakdown stats={stats} />
         </section>
       </div>
     </div>
@@ -2125,7 +2144,7 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
 
   return (
     <motion.div className="modal-backdrop" role="presentation" onMouseDown={(e: MouseEvent<HTMLDivElement>) => { if (e.target === e.currentTarget) onClose() }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <motion.section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
+      <motion.section className="auth-modal" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="auth-title" initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
         <button className="modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
         <div className="auth-emblem"><Leaf size={20} /></div>
         <h2 id="auth-title">{mode === 'signup' ? 'Create an account' : mode === 'admin-login' ? 'Administrator sign in' : 'Sign in to EcoReport'}</h2>
@@ -2140,15 +2159,15 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
           </div>
         )}
         <div className="auth-tabs">
-          <button type="button" className={mode === 'user-login' ? 'active' : ''} onClick={() => switchMode('user-login')}>
+          <button type="button" aria-pressed={mode === 'user-login'} className={mode === 'user-login' ? 'active' : ''} onClick={() => switchMode('user-login')}>
             User Login
             {mode === 'user-login' && <motion.span layoutId="authTabLine" className="auth-tab-line" />}
           </button>
-          <button type="button" className={mode === 'admin-login' ? 'active' : ''} onClick={() => switchMode('admin-login')}>
+          <button type="button" aria-pressed={mode === 'admin-login'} className={mode === 'admin-login' ? 'active' : ''} onClick={() => switchMode('admin-login')}>
             Admin Login
             {mode === 'admin-login' && <motion.span layoutId="authTabLine" className="auth-tab-line" />}
           </button>
-          <button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => switchMode('signup')}>
+          <button type="button" aria-pressed={mode === 'signup'} className={mode === 'signup' ? 'active' : ''} onClick={() => switchMode('signup')}>
             Sign Up
             {mode === 'signup' && <motion.span layoutId="authTabLine" className="auth-tab-line" />}
           </button>
@@ -2227,7 +2246,7 @@ function ReportModal({ report, canModerate, onVerify, onClose, onStatus }: {
 
   return (
     <motion.div className="modal-backdrop" role="presentation" onMouseDown={(e: MouseEvent<HTMLDivElement>) => { if (e.target === e.currentTarget) onClose() }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <motion.section className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" initial={{ opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
+      <motion.section className="detail-modal" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="detail-title" initial={{ opacity: 0, y: 16, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
         <button className="modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
         <div className="detail-topline">
           <span className="eyebrow tabular-nums">Report {report.id}</span>
