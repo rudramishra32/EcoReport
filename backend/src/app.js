@@ -1,13 +1,12 @@
 import 'dotenv/config'
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import path from 'node:path'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import bcrypt from 'bcryptjs'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import pg from 'pg'
+import { loadSecurityConfig } from './security-config.js'
 
 const { Pool } = pg
 const isVercel = Boolean(process.env.VERCEL)
@@ -18,27 +17,12 @@ const REPS_COOKIE = 'ecoreport.reps'
 const VOTES_COOKIE = 'ecoreport.votes'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7
 
-const secretSource = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-  ? process.env.SESSION_SECRET
-  : `ecoreport-${process.env.VERCEL_PROJECT_ID || process.env.VERCEL_GIT_REPO_ID || process.cwd()}`
-const sessionSecret = createHash('sha256').update(secretSource).digest()
-
-const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@ecoreport.in').trim().toLowerCase()
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.length >= 8
-  ? process.env.ADMIN_PASSWORD
-  : 'EcoAdmin@2026'
-const DEFAULT_ADMIN_NAME = (process.env.ADMIN_NAME || 'EcoReport Admin').trim().slice(0, 100)
-
-const DEFAULT_DEMO_EMAIL = (process.env.DEMO_USER_EMAIL || 'citizen@ecoreport.in').trim().toLowerCase()
-const DEFAULT_DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD && process.env.DEMO_USER_PASSWORD.length >= 8
-  ? process.env.DEMO_USER_PASSWORD
-  : 'EcoCitizen@2026'
-const DEFAULT_DEMO_NAME = (process.env.DEMO_USER_NAME || 'Aarav Sharma').trim().slice(0, 100)
-
+const config = loadSecurityConfig()
+const isDemo = config.mode === 'demo'
+const sessionSecret = config.signingKey
 const uploadDir = isVercel
   ? '/tmp/ecoreport-uploads'
   : fileURLToPath(new URL('../uploads/', import.meta.url))
-await mkdir(uploadDir, { recursive: true }).catch(() => {})
 
 // --- Signed stateless session & encrypted fallback account helpers ---
 function signToken(payload) {
@@ -59,7 +43,7 @@ function verifyToken(token) {
   if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) return null
   try {
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'))
-    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null
+    if (!parsed || parsed.mode !== config.mode || typeof parsed.userId !== 'string' || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null
     return parsed
   } catch {
     return null
@@ -68,7 +52,7 @@ function verifyToken(token) {
 
 function encryptVault(accounts) {
   const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', sessionSecret, iv)
+  const cipher = createCipheriv('aes-256-gcm', config.vaultKey, iv)
   const plaintext = Buffer.from(JSON.stringify(accounts.slice(0, 5)), 'utf8')
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()])
   const tag = cipher.getAuthTag()
@@ -83,7 +67,7 @@ function decryptVault(token) {
     const iv = Buffer.from(parts[0], 'base64url')
     const tag = Buffer.from(parts[1], 'base64url')
     const encrypted = Buffer.from(parts[2], 'base64url')
-    const decipher = createDecipheriv('aes-256-gcm', sessionSecret, iv)
+    const decipher = createDecipheriv('aes-256-gcm', config.vaultKey, iv)
     decipher.setAuthTag(tag)
     const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8')
     const parsed = JSON.parse(decrypted)
@@ -125,7 +109,7 @@ function cookieOptions(req, maxAgeMs) {
 
 // --- Database connection & lazy schema bootstrap ---
 let pool = null
-let dbMode = 'mock'
+let dbMode = isDemo ? 'mock' : 'unavailable'
 let dbInitPromise = null
 
 const SCHEMA_SQL = `
@@ -182,50 +166,49 @@ CREATE INDEX IF NOT EXISTS reports_type_created_idx ON reports(type, created_at 
 CREATE INDEX IF NOT EXISTS report_updates_report_created_idx ON report_status_updates(report_id, created_at);
 `
 
+class DatabaseUnavailable extends Error {}
+
 async function initDb() {
-  if (!process.env.DATABASE_URL) {
-    dbMode = 'mock'
-    return false
-  }
+  if (isDemo) return false
+  let candidatePool
   try {
-    const dbUrl = process.env.DATABASE_URL
-    const isLocalDb = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1') || dbUrl.includes('sslmode=disable')
-    const candidatePool = new Pool({
-      connectionString: dbUrl,
+    candidatePool = new Pool({
+      connectionString: config.databaseUrl,
       max: isVercel ? 5 : 10,
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 5000,
-      ssl: isLocalDb ? false : { rejectUnauthorized: false },
     })
-    candidatePool.on('error', err => {
-      console.error('PostgreSQL pool error:', err.message)
+    candidatePool.on('error', () => {
+      console.error('EcoReport database connection error.')
     })
     await candidatePool.query('SELECT 1')
     await candidatePool.query(SCHEMA_SQL)
-    const adminHash = await bcrypt.hash(DEFAULT_ADMIN_PASSWORD, 12)
+    const adminHash = await bcrypt.hash(config.admin.password, 12)
     await candidatePool.query(
       `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'admin')
        ON CONFLICT (email) DO NOTHING`,
-      [DEFAULT_ADMIN_NAME, DEFAULT_ADMIN_EMAIL, adminHash],
+      [config.admin.name, config.admin.email, adminHash],
     )
-    const demoHash = await bcrypt.hash(DEFAULT_DEMO_PASSWORD, 12)
-    await candidatePool.query(
-      `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'user')
-       ON CONFLICT (email) DO NOTHING`,
-      [DEFAULT_DEMO_NAME, DEFAULT_DEMO_EMAIL, demoHash],
-    )
+    const { rows } = await candidatePool.query('SELECT role, password_hash FROM users WHERE email = $1', [config.admin.email])
+    if (rows[0]?.role !== 'admin' || !(await bcrypt.compare(config.admin.password, rows[0].password_hash))) {
+      throw new Error('Existing administrator account needs operator review.')
+    }
     pool = candidatePool
     dbMode = 'postgresql'
     return true
-  } catch (error) {
-    console.warn(`[EcoReport] PostgreSQL unavailable (${error.message}) — using in-memory fallback`)
-    dbMode = 'mock'
-    return false
+  } catch {
+    if (candidatePool) await candidatePool.end().catch(() => {})
+    console.error('EcoReport private database or administrator configuration unavailable.')
+    throw new DatabaseUnavailable('Private storage is unavailable.')
   }
 }
 
 async function ensureDbReady() {
-  if (!dbInitPromise) dbInitPromise = initDb()
+  if (isDemo) return false
+  if (!dbInitPromise) dbInitPromise = initDb().catch(error => {
+    dbInitPromise = null
+    throw error
+  })
   await dbInitPromise
   return dbMode === 'postgresql' && pool !== null
 }
@@ -347,19 +330,19 @@ async function seedEnvMockUsers() {
   if (mockSeedPromise) return mockSeedPromise
   mockSeedPromise = (async () => {
     const seededCommunity = [
-      {
+      ...(config.admin ? [{
         id: 'env-admin-1',
-        name: DEFAULT_ADMIN_NAME,
-        email: DEFAULT_ADMIN_EMAIL,
-        password_hash: await bcrypt.hash(DEFAULT_ADMIN_PASSWORD, 10),
+        name: config.admin.name,
+        email: config.admin.email,
+        password_hash: await bcrypt.hash(config.admin.password, 12),
         role: 'admin',
         created_at: '2026-10-01T08:00:00Z',
-      },
+      }] : []),
       {
         id: 'mock-user-1',
-        name: DEFAULT_DEMO_NAME,
-        email: DEFAULT_DEMO_EMAIL,
-        password_hash: await bcrypt.hash(DEFAULT_DEMO_PASSWORD, 10),
+        name: 'Demo Citizen',
+        email: 'sample-citizen@example.invalid',
+        password_hash: '',
         role: 'user',
         created_at: '2026-10-05T09:15:00Z',
       },
@@ -404,7 +387,6 @@ async function seedEnvMockUsers() {
   })()
   return mockSeedPromise
 }
-void seedEnvMockUsers()
 
 const app = express()
 app.disable('x-powered-by')
@@ -449,7 +431,6 @@ app.use((req, res, next) => {
 })
 
 app.use(express.json({ limit: '1mb' }))
-app.use('/uploads', express.static(uploadDir, { maxAge: isProduction ? '7d' : 0, dotfiles: 'deny' }))
 
 // Parse session cookie or Bearer token on every request (stateless HMAC-signed token survives cold starts)
 app.use((req, _res, next) => {
@@ -457,10 +438,47 @@ app.use((req, _res, next) => {
   req.cookies = cookies
   const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : ''
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
-  req.authSession = verifyToken(cookies[SESSION_COOKIE]) || verifyToken(bearerToken)
-  req.usedBearerAuth = Boolean(!verifyToken(cookies[SESSION_COOKIE]) && verifyToken(bearerToken))
+  const cookieSession = verifyToken(cookies[SESSION_COOKIE])
+  const bearerSession = verifyToken(bearerToken)
+  req.authSession = cookieSession || bearerSession
+  req.usedBearerAuth = Boolean(!cookieSession && bearerSession)
   next()
 })
+
+// All private requests use the database; never silently switch to a demo store.
+app.use(['/api', '/uploads'], async (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  if (isDemo) {
+    await seedEnvMockUsers()
+    const session = req.authSession
+    if (session?.role === 'admin') {
+      const account = mockUsers.find(u => u.id === session.userId && u.email === session.email && u.role === 'admin')
+      if (!account) req.authSession = null
+    }
+    return next()
+  }
+  await ensureDbReady()
+  if (req.authSession) {
+    const { rows } = await pool.query('SELECT id, name, email, role, created_at FROM users WHERE id = $1', [req.authSession.userId])
+    const account = rows[0]
+    req.authSession = account && config.allows(account.email, account.role)
+      ? { ...req.authSession, userId: account.id, name: account.name, email: account.email, role: account.role, created_at: account.created_at }
+      : null
+  }
+  // The only anonymous private API routes are authentication and health.
+  const path = req.originalUrl.split('?')[0]
+  if (!req.authSession && !['/api/health', '/api/auth/login', '/api/auth/signup', '/api/auth/logout', '/api/auth/me'].includes(path)) {
+    return res.status(401).json({ message: 'Sign in to continue.' })
+  }
+  next()
+})
+
+// Preserve prior private upload references, never serve the private directory in demo mode.
+app.use('/uploads', (req, res, next) => {
+  if (isDemo) return res.status(404).end()
+  if (!req.authSession) return res.status(401).end()
+  next()
+}, express.static(uploadDir, { maxAge: 0, dotfiles: 'deny' }))
 
 // CSRF protection for cookie-authenticated mutations
 app.use('/api', (req, res, next) => {
@@ -486,12 +504,7 @@ const authLimiter = rateLimit({
 })
 
 const photoUpload = multer({
-  storage: isVercel
-    ? multer.memoryStorage()
-    : multer.diskStorage({
-        destination: (_req, _file, callback) => callback(null, uploadDir),
-        filename: (_req, file, callback) => callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
-      }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: isVercel ? 2 * 1024 * 1024 : 5 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)
     ? callback(null, true)
@@ -572,6 +585,7 @@ function mockRowWithVotes(row, req) {
 
 function setSessionCookie(req, res, user) {
   const token = signToken({
+    mode: config.mode,
     userId: user.id,
     name: user.name,
     email: user.email,
@@ -584,6 +598,7 @@ function setSessionCookie(req, res, user) {
 }
 
 function saveVaultAccount(req, res, userRow) {
+  if (!isDemo || userRow.role !== 'user') return
   const existing = decryptVault(req.cookies?.[VAULT_COOKIE]).filter(u => u.email !== userRow.email)
   existing.unshift({
     id: userRow.id,
@@ -616,7 +631,7 @@ async function requireAdmin(req, res, next) {
     }
   } else {
     const known = mockUsers.find(u => u.id === req.authSession.userId || u.email === req.authSession.email)
-    if (known && known.role !== 'admin') {
+    if (!known || known.role !== 'admin' || known.email !== config.admin?.email) {
       return res.status(403).json({ message: 'Administrator permission is required.' })
     }
   }
@@ -655,12 +670,13 @@ function buildReportSelect(viewerUserId) {
 
 app.get('/api/health', async (_req, res) => {
   const hasPg = await ensureDbReady()
-  if (!hasPg) return res.json({ status: 'ok', database: 'mock' })
+  if (!hasPg) return res.json({ status: 'ok', mode: 'demo', database: 'mock' })
   await pool.query('SELECT 1')
-  res.json({ status: 'ok', database: 'connected' })
+  res.json({ status: 'ok', mode: 'private', database: 'connected' })
 })
 
 app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  if (!isDemo) return res.status(403).json({ message: 'Private accounts are provisioned by the administrator.' })
   const { name, email, password } = req.body || {}
   const cleanName = typeof name === 'string' ? name.trim() : ''
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
@@ -689,17 +705,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
     return res.status(201).json({ user: publicUser(newUser), token })
   }
 
-  try {
-    const { rows } = await pool.query(
-      'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email, role, created_at',
-      [cleanName, cleanEmail, passwordHash],
-    )
-    const token = setSessionCookie(req, res, rows[0])
-    res.status(201).json({ user: publicUser(rows[0]), token })
-  } catch (error) {
-    if (error.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' })
-    throw error
-  }
+  return res.status(503).json({ message: 'Account registration unavailable.' })
 })
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -715,7 +721,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     await seedEnvMockUsers()
     userRow = mockUsers.find(u => u.email === cleanEmail && u.password_hash)
     if (!userRow) {
-      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === cleanEmail && u.password_hash)
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === cleanEmail && u.password_hash && u.role === 'user' && u.email !== config.admin?.email)
       if (vaultUser) {
         const idx = mockUsers.findIndex(u => u.email === cleanEmail)
         if (idx >= 0) mockUsers[idx] = vaultUser
@@ -728,7 +734,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     userRow = rows[0]
   }
 
-  if (!userRow || !(await bcrypt.compare(password, userRow.password_hash))) {
+  if (!userRow || (!isDemo && (password.length < 16 || !config.allows(userRow.email, userRow.role))) || !(await bcrypt.compare(password, userRow.password_hash))) {
     return res.status(401).json({ message: 'Email or password is incorrect.' })
   }
   if (userRow.role !== role) {
@@ -757,7 +763,7 @@ app.get('/api/auth/me', async (req, res) => {
       created_at: req.authSession.created_at,
     }
     if (!mockUsers.some(u => u.id === user.id)) {
-      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === user.email && u.password_hash)
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === user.email && u.password_hash && u.role === 'user' && u.id === user.id)
       mockUsers.push(vaultUser || { ...user, password_hash: '' })
     }
     return res.json({ user: publicUser(user) })
@@ -874,7 +880,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
   const observedOn = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date().toISOString().slice(0, 10)
   let photoUrl = null
   if (req.file) {
-    if (isVercel && req.file.buffer) {
+    if (req.file.buffer) {
       photoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
     } else if (req.file.filename) {
       photoUrl = `/uploads/${req.file.filename}`
@@ -947,7 +953,7 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.sing
   const trimmedNote = note.trim()
   let resolutionPhotoUrl = null
   if (req.file) {
-    if (isVercel && req.file.buffer) {
+    if (req.file.buffer) {
       resolutionPhotoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
     } else if (req.file.filename) {
       resolutionPhotoUrl = `/uploads/${req.file.filename}`
@@ -1031,7 +1037,8 @@ app.use('/api', (_req, res) => {
 })
 
 app.use((error, _req, res, _next) => {
-  console.error(error)
+  if (error instanceof DatabaseUnavailable) return res.status(503).json({ message: 'Private storage is unavailable.' })
+  console.error('EcoReport request failed.')
   if (error instanceof multer.MulterError) return res.status(400).json({ message: error.code === 'LIMIT_FILE_SIZE' ? 'Photo must be smaller than the upload limit.' : 'The photo could not be uploaded.' })
   if (error.message === 'File type not allowed') return res.status(400).json({ message: 'Use a JPG, PNG, or WebP photo.' })
   res.status(500).json({ message: 'The server could not complete that request.' })

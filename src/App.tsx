@@ -9,7 +9,7 @@ import 'leaflet/dist/leaflet.css'
 import './map.css'
 import {
   Activity, AlertCircle, ArrowRight, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Camera, Check, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, KeyRound, Leaf, LogIn, LogOut, MapPin, Menu,
+  CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, Leaf, LogIn, LogOut, MapPin, Menu,
   Navigation, Plus, Search, ShieldCheck, SlidersHorizontal, ThumbsUp, Trash2, Trees, Upload, Users, Volume2, Waves, Wind, X, type LucideIcon,
 } from 'lucide-react'
 import heroCityImg from './assets/images/hero_green_city_1797499401092.jpg'
@@ -33,14 +33,6 @@ const baseTopNav: { label: string; view: View; adminOnly?: boolean }[] = [
   { label: 'Analytics', view: 'Analytics', adminOnly: true },
   { label: 'Notifications', view: 'Notifications' },
   { label: 'About', view: 'About EcoReport' },
-]
-
-const sampleReports: Report[] = [
-  { id: 'ER-1042', user_id: 'mock-user-1', type: 'Waste', description: 'Overflowing bins near the park entrance need attention.', location: 'Carter Road, Bandra West', gmaps_url: 'https://www.google.com/maps?q=19.0596,72.8295', latitude: 19.0596, longitude: 72.8295, severity: 'High', status: 'In Progress', photo_url: '/issues/waste-dumping.png', resolution_photo_url: null, verifications_count: 3, verified_by_me: false, created_at: '2026-10-18T09:30:00Z', updated_at: '2026-10-19T08:00:00Z', submitter: 'Aarav S.', updates: [{ id: 'up1', report_id: 'ER-1042', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Report received and logged for local review.', created_at: '2026-10-18T09:30:00Z' }, { id: 'up2', report_id: 'ER-1042', changed_by: 'Sanitation Unit', old_status: 'Pending', new_status: 'In Progress', note: 'Cleanup crew has been scheduled.', created_at: '2026-10-19T08:00:00Z' }] },
-  { id: 'ER-1041', user_id: 'mock-user-2', type: 'Water', description: 'A leaking public tap is leaving water pooled on the footpath.', location: 'Lake Road, Powai', gmaps_url: 'https://www.google.com/maps?q=19.1176,72.9060', latitude: 19.1176, longitude: 72.9060, severity: 'Medium', status: 'Pending', photo_url: '/issues/water-pollution.png', resolution_photo_url: null, verifications_count: 2, verified_by_me: false, created_at: '2026-10-17T12:10:00Z', updated_at: '2026-10-17T12:10:00Z', submitter: 'Mira P.' },
-  { id: 'ER-1040', user_id: 'mock-user-3', type: 'Trees', description: 'Several young trees were damaged beside the road and needed protective guards and replanting.', location: 'Hiranandani Gardens, Powai', gmaps_url: 'https://www.google.com/maps?q=19.1197,72.9050', latitude: 19.1197, longitude: 72.9050, severity: 'Low', status: 'Resolved', photo_url: '/issues/tree-felling.png', resolution_photo_url: '/issues/restored-canopy.jpg', verifications_count: 4, verified_by_me: false, created_at: '2026-10-16T07:20:00Z', updated_at: '2026-10-18T15:00:00Z', submitter: 'Dev N.', updates: [{ id: 'up3', report_id: 'ER-1040', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Logged for urban forestry inspection.', created_at: '2026-10-16T07:20:00Z' }, { id: 'up4', report_id: 'ER-1040', changed_by: 'EcoReport Admin', old_status: 'Pending', new_status: 'Resolved', note: 'Saplings stabilized, protective tree guards installed, and after-care photo attached.', created_at: '2026-10-18T15:00:00Z' }] },
-  { id: 'ER-1039', user_id: 'mock-user-4', type: 'Air', description: 'Heavy smoke and dust are affecting nearby homes in the evening.', location: 'Andheri East', gmaps_url: 'https://www.google.com/maps?q=19.1136,72.8697', latitude: 19.1136, longitude: 72.8697, severity: 'High', status: 'In Progress', photo_url: '/issues/air-pollution.png', resolution_photo_url: null, verifications_count: 1, verified_by_me: false, created_at: '2026-10-15T15:40:00Z', updated_at: '2026-10-16T09:00:00Z', submitter: 'Sana R.' },
-  { id: 'ER-1038', user_id: 'mock-user-5', type: 'Noise', description: 'Repeated late-night construction noise is disturbing residents.', location: 'Vashi, Navi Mumbai', gmaps_url: 'https://www.google.com/maps?q=19.0771,72.9980', latitude: 19.0771, longitude: 72.9980, severity: 'Medium', status: 'Pending', photo_url: null, resolution_photo_url: null, verifications_count: 0, verified_by_me: false, created_at: '2026-10-14T18:15:00Z', updated_at: '2026-10-14T18:15:00Z', submitter: 'Kabir M.' },
 ]
 
 const issueTypes = ['Waste', 'Water', 'Air', 'Noise', 'Trees', 'Drainage', 'Other']
@@ -201,7 +193,7 @@ const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } }
 
 export default function App() {
   const [view, setView] = useState<View>('Home')
-  const [reports, setReports] = useState(sampleReports)
+  const [reports, setReports] = useState<Report[]>([])
   const [user, setUser] = useState<User | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [authMode, setAuthMode] = useState<'user-login' | 'admin-login' | 'signup'>('user-login')
@@ -221,6 +213,7 @@ export default function App() {
   const [formKey, setFormKey] = useState(0)
   const lastFetchRef = useRef(0)
   const authResolvedRef = useRef(false)
+  const reportRequestRef = useRef(0)
 
   const visibleTopNav = useMemo(
     () => baseTopNav.filter(item => !item.adminOnly || user?.role === 'admin'),
@@ -228,23 +221,38 @@ export default function App() {
   )
 
   async function refreshReports(currentUser: User | null, includeAdminUsers = false) {
+    const requestId = ++reportRequestRef.current
     lastFetchRef.current = Date.now()
-    const { reports: data } = await api.reports()
-    setReports(data)
-    setApiNotice('')
-    if (currentUser?.role === 'admin' && includeAdminUsers) {
-      const { users } = await api.adminUsers()
-      setAdminUsers(users)
-    } else if (currentUser?.role !== 'admin') {
-      setAdminUsers([])
+    try {
+      const { reports: data } = await api.reports()
+      if (requestId !== reportRequestRef.current) return
+      setReports(data)
+      setApiNotice('')
+      if (currentUser?.role === 'admin' && includeAdminUsers) {
+        const { users } = await api.adminUsers()
+        if (requestId === reportRequestRef.current) setAdminUsers(users)
+      } else if (currentUser?.role !== 'admin') {
+        setAdminUsers([])
+      }
+    } catch (error) {
+      if (requestId !== reportRequestRef.current) return
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        setReports([])
+        setAdminUsers([])
+        setDetail(null)
+        setUser(null)
+      }
+      if (error instanceof ApiError) setApiNotice(error.message)
+      throw error
     }
   }
 
   useEffect(() => {
     if (!apiConfigured) return
     let active = true
+    const requestId = ++reportRequestRef.current
     Promise.allSettled([api.me(), api.reports()]).then(([meRes, reportsRes]) => {
-      if (!active) return
+      if (!active || requestId !== reportRequestRef.current) return
       authResolvedRef.current = true
       if (reportsRes.status === 'fulfilled') {
         lastFetchRef.current = Date.now()
@@ -280,7 +288,8 @@ export default function App() {
   useEffect(() => {
     if (!apiConfigured || !authResolvedRef.current) return
     if (user?.role === 'admin' && view === 'Dashboard') {
-      api.adminUsers().then(({ users }) => setAdminUsers(users)).catch(() => {})
+      const requestId = reportRequestRef.current
+      api.adminUsers().then(({ users }) => { if (requestId === reportRequestRef.current) setAdminUsers(users) }).catch(() => {})
     }
   }, [user, view])
 
@@ -336,6 +345,11 @@ export default function App() {
       const result = authMode === 'signup'
         ? await api.signup({ name: String(values.get('name')).trim(), email: String(values.get('email')).trim(), password: String(values.get('password')) })
         : await api.login({ email: String(values.get('email')).trim(), password: String(values.get('password')), role: authMode === 'admin-login' ? 'admin' : 'user' })
+      reportRequestRef.current++
+      setReports([])
+      setAdminUsers([])
+      setDetail(null)
+      authResolvedRef.current = true
       setUser(result.user)
       setAuthOpen(false)
       void refreshReports(result.user, result.user.role === 'admin').catch(() => {})
@@ -351,6 +365,9 @@ export default function App() {
   async function logout() {
     try {
       await api.logout()
+      reportRequestRef.current++
+      setReports([])
+      setDetail(null)
       setUser(null)
       setFeedScope('all')
       setAdminUsers([])
@@ -1879,16 +1896,6 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
     setName('')
   }
 
-  function fillDemo(role: 'admin' | 'user') {
-    if (role === 'admin') {
-      setEmail('admin@ecoreport.in')
-      setPassword('EcoAdmin@2026')
-    } else {
-      setEmail('citizen@ecoreport.in')
-      setPassword('EcoCitizen@2026')
-    }
-  }
-
   return (
     <motion.div className="modal-backdrop" role="presentation" onMouseDown={(e: MouseEvent<HTMLDivElement>) => { if (e.target === e.currentTarget) onClose() }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
@@ -1921,25 +1928,11 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
         </div>
 
         {mode !== 'signup' && (
-          <div className="demo-access-box">
-            <div className="demo-access-info">
-              <KeyRound size={15} />
-              <span>
-                <b>{mode === 'admin-login' ? 'Case Study Admin Account' : 'Demo Citizen Account'}</b>
-                <small className="tabular-nums">
-                  {mode === 'admin-login'
-                    ? 'ID: admin@ecoreport.in · Pass: EcoAdmin@2026'
-                    : 'ID: citizen@ecoreport.in · Pass: EcoCitizen@2026'}
-                </small>
-              </span>
-            </div>
-            <button
-              type="button"
-              className="button button-plain button-small"
-              onClick={() => fillDemo(mode === 'admin-login' ? 'admin' : 'user')}
-            >
-              Fill
-            </button>
+          <div className="backend-hint">
+            <ShieldCheck size={16} />
+            <span><b>{mode === 'admin-login' ? 'Restricted administrator access' : 'Use your own account'}</b>
+              <small>{mode === 'admin-login' ? 'Use credentials configured privately by the owner.' : 'Create a synthetic account for the public demo. Private accounts are provisioned by the owner.'}</small>
+            </span>
           </div>
         )}
 

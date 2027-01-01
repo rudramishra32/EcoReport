@@ -40,7 +40,9 @@ const server = app.listen(port, '0.0.0.0', () => {
 })
 
 void ensureDbReady().then(usingPg => {
-  console.log(`EcoReport storage ready (db: ${usingPg ? 'postgresql' : 'in-memory fallback'})`)
+  console.log(`EcoReport storage ready (db: ${usingPg ? 'postgresql' : 'isolated demo store'})`)
+}).catch(() => {
+  console.error('Private storage unavailable; API requests fail closed.')
 })
 
 async function shutdown() {
