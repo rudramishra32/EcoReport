@@ -6,9 +6,18 @@ EcoReport demonstrates a full-stack environmental registry: citizens can documen
 
 > Portfolio demonstration, not an official municipal or emergency service. Use synthetic accounts and reports in the public demo; never enter real personal information.
 
+## Try the public demo
+
+[Open EcoReport](https://eco-report-lcdf.vercel.app/). First-time visitors can start or skip the optional highlighted walkthrough. To replay it later, select **Help · Take a tour**; use Back, Next, Skip or Finish, and pause with **Try this screen** to interact independently.
+
+- Open **Issue Map** or **Reports** without logging in to explore synthetic examples.
+- To practise submitting, choose **Sign Up** and create a fictional citizen account (for example, an `example.invalid` email). No built-in credentials are provided. Use a fictional location and manually type latitude/longitude `0,0` or paste `https://www.google.com/maps?q=0,0` instead of using your real GPS. A photo is optional; never upload personal evidence. Review and submit only if you choose to.
+- View **My Reports** and **My Dashboard** after signing in. Administrator access stays private and is not part of the public walkthrough. Demo data is temporary; the tour never signs you in, requests GPS, grants access or submits a form.
+
 ## Experience
 
 - **Opening experience:** cinematic environmental photography and editorial typography.
+- **Interactive help:** optional first-visit coach marks, replay, pause/resume, keyboard controls and mobile placement.
 - **Citizen workspace:** dashboard, community feed, guided three-step reporting, issue map, report details and activity updates.
 - **Administration:** private sign-in, moderation queue, cleanup evidence, CSV export, account directory and category/resolution insights.
 - **Responsive design:** forest green, warm ivory, sage and gold; keyboard-focus states, reduced-motion support, mobile report cards and labelled status indicators.
@@ -34,6 +43,7 @@ Open <http://localhost:3000>. The default local mode uses only synthetic demo st
 npm run lint
 npm run build
 npm run test:security
+npm run test:tour
 ```
 
 ## Security boundary

@@ -13,7 +13,8 @@
     "lint": "tsc -p tsconfig.app.json --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "install:all": "npm install && npm --prefix backend install",
-    "test:security": "node --test tests/security.test.js"
+    "test:security": "node --test tests/security.test.js",
+    "test:tour": "node --experimental-strip-types --test src/tour.test.ts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

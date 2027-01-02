@@ -4,6 +4,7 @@ import type { GeoJsonObject } from 'geojson'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import 'leaflet/dist/leaflet.css'
 import './map.css'
+import TourGuide from './TourGuide'
 import {
   Activity, AlertCircle, ArrowRight, ArrowUpDown, ArrowUpRight, BarChart3, Bell, Camera, Check, CheckCircle2, ChevronDown, ChevronRight,
   CircleHelp, Clock3, CloudSun, Compass, Crosshair, Download, Droplets, ExternalLink, FileText, Filter, Globe2, House, Leaf, LogIn, LogOut, MapPin, Menu,
@@ -741,6 +742,7 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
+        <TourGuide view={view} signedIn={Boolean(user)} suppressed={authOpen || Boolean(detail) || mobileNav} onNavigate={go} onOpenSignup={() => openAuth('signup')} />
       </div>
     </MotionConfig>
   )

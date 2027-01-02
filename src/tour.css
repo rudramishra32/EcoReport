@@ -1,0 +1,233 @@
+/* Optional onboarding tour. Scoped to portal elements; the landing hero and workspace remain unchanged. */
+.eco-tour-help, .eco-tour-invite, .eco-tour-layer {
+  --tour-forest: #163b2b;
+  --tour-deep: #102c20;
+  --tour-gold: #c4ab70;
+  --tour-ink: #20362b;
+  --tour-paper: #fffdf7;
+  --tour-muted: #53685a;
+  --tour-line: #d5decb;
+  font-family: var(--font-body, system-ui, sans-serif);
+}
+.eco-tour-help {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 970;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 15px;
+  border-radius: 999px;
+  background: var(--tour-deep);
+  color: #fff9ea;
+  border: 1px solid #a79561;
+  box-shadow: 0 8px 25px rgba(12,36,24,.24);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.eco-tour-help svg { color: #e1c88e; flex-shrink: 0; }
+.eco-tour-help:hover { background: #28513a; }
+.eco-tour-help:focus-visible, .eco-tour-invite button:focus-visible, .eco-tour-card button:focus-visible {
+  outline: 3px solid #478451;
+  outline-offset: 3px;
+}
+.eco-tour-help:focus-visible { outline-color: #ead4a0; }
+.eco-tour-invite, .eco-tour-card {
+  border: 1px solid #bac9af;
+  border-top: 4px solid var(--tour-gold);
+  border-radius: 18px;
+  background: var(--tour-paper);
+  color: var(--tour-ink);
+  padding: 21px;
+  box-shadow: 0 18px 56px rgba(8,30,18,.29);
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.eco-tour-invite {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(355px, calc(100vw - 36px));
+  max-height: calc(100dvh - 36px);
+  z-index: 980;
+}
+.eco-tour-layer {
+  position: fixed;
+  z-index: 1400;
+  inset: 0;
+  pointer-events: auto;
+  isolation: isolate;
+}
+.eco-tour-spotlight {
+  position: fixed;
+  pointer-events: none;
+  border: 2px solid #e3ca8b;
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px rgba(224,199,129,.24);
+}
+.eco-tour-dimmer { position: fixed; pointer-events: none; background: rgba(6,24,15,.64); }
+.eco-tour-shade { position: absolute; inset: 0; background: rgba(6,24,15,.65); }
+.eco-tour-card {
+  position: fixed;
+  z-index: 1;
+  width: min(388px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  left: 50%;
+  top: 16px;
+  outline: none;
+  /* The position is supplied by measured viewport geometry. */
+}
+.eco-tour-card:not([style]) { left: max(12px, calc((100vw - 388px) / 2)); }
+.eco-tour-close {
+  position: absolute;
+  right: 13px;
+  top: 13px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: #ebf1e4;
+  color: var(--tour-forest);
+  border: 1px solid #d0dbc5;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.eco-tour-close:hover { background: #dce9d2; }
+.eco-tour-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tour-forest);
+  font-size: 12px;
+  letter-spacing: .035em;
+  font-weight: 800;
+  margin: 0 34px 12px 0;
+}
+.eco-tour-brand svg {
+  padding: 7px;
+  box-sizing: content-box;
+  background: var(--tour-forest);
+  border: 1px solid #56734f;
+  border-radius: 10px;
+  color: #e6cf98;
+  flex-shrink: 0;
+}
+.eco-tour-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.eco-tour-kicker, .eco-tour-counter {
+  color: #795e28;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .075em;
+}
+.eco-tour-counter { white-space: nowrap; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.eco-tour-progress {
+  display: flex;
+  gap: 4px;
+  margin: 9px 0 13px;
+}
+.eco-tour-progress > span {
+  height: 5px;
+  border-radius: 5px;
+  background: #dfe7d6;
+  flex: 1;
+}
+.eco-tour-progress > span.is-done { background: #40714c; }
+.eco-tour-invite h2, .eco-tour-card h2 {
+  color: var(--tour-forest);
+  font-family: var(--font-display, Georgia, serif);
+  font-size: clamp(1.38rem, 4.8vw, 1.72rem);
+  font-weight: 600;
+  line-height: 1.13;
+  margin: 8px 0 10px;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+.eco-tour-invite p, .eco-tour-card p {
+  font-size: 13.4px;
+  line-height: 1.55;
+  color: var(--tour-muted);
+  margin: 0 0 13px;
+  overflow-wrap: anywhere;
+}
+.eco-tour-note, .eco-tour-card .eco-tour-note, .eco-tour-invite .eco-tour-note {
+  color: #34513a;
+  background: #edf3e6;
+  border: 1px solid #cedbc3;
+  padding: 10px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.42;
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.eco-tour-primary, .eco-tour-secondary, .eco-tour-practice, .eco-tour-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  border-radius: 9px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.eco-tour-primary { background: var(--tour-gold); color: var(--tour-deep); border-color: #a88f55; }
+.eco-tour-primary:hover { background: #dbc58c; }
+.eco-tour-secondary { color: var(--tour-forest); border-color: #c5d2bd; background: #f6f8ef; }
+.eco-tour-secondary:hover:not(:disabled) { background: #e7efdf; }
+.eco-tour-secondary:disabled { opacity: .45; cursor: not-allowed; }
+.eco-tour-skip { color: #55675b; background: none; padding-inline: 3px; text-decoration: underline; text-underline-offset: 3px; }
+.eco-tour-practice { width: 100%; justify-content: flex-start; background: #e6eddf; border-color: #c4d3b9; color: var(--tour-forest); margin-bottom: 12px; }
+.eco-tour-practice:hover { background: #d8e7ce; }
+.eco-tour-practice > span { margin-left: auto; font-size: 10px; font-weight: 600; color: #52675a; }
+.eco-tour-invite-actions, .eco-tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.eco-tour-invite-actions > button { flex: 1 1 46%; }
+.eco-tour-actions > .eco-tour-skip { margin-right: auto; }
+.eco-tour-actions > .eco-tour-primary { min-width: 88px; }
+@media (max-width:720px) {
+  .eco-tour-help { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); padding-inline: 12px; }
+  .eco-tour-invite { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: min(355px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 17px; }
+  .eco-tour-card { padding: 16px; border-radius: 16px; width: calc(100vw - 24px); }
+  .eco-tour-brand { margin-bottom: 10px; }
+  .eco-tour-card h2, .eco-tour-invite h2 { font-size: 1.45rem; }
+  .eco-tour-invite p, .eco-tour-card p { font-size: 12.8px; margin-bottom: 10px; }
+  .eco-tour-note, .eco-tour-card .eco-tour-note, .eco-tour-invite .eco-tour-note { font-size: 11.6px; padding: 8px 9px; margin-bottom: 10px; }
+  .eco-tour-progress { margin: 8px 0 10px; }
+  .eco-tour-actions { gap: 6px; }
+  .eco-tour-actions button { padding-inline: 10px; }
+  .eco-tour-actions .eco-tour-skip { padding-inline: 1px; }
+}
+@media (max-width:340px) {
+  .eco-tour-card { padding: 12px; }
+  .eco-tour-card .eco-tour-brand { margin-bottom: 7px; }
+  .eco-tour-card h2 { font-size: 1.32rem; margin-block: 7px; }
+  .eco-tour-card p { font-size: 12px; line-height: 1.4; margin-bottom: 8px; }
+  .eco-tour-card .eco-tour-note { font-size: 11.2px; line-height: 1.35; margin-bottom: 8px; }
+  .eco-tour-card .eco-tour-progress { margin: 6px 0 8px; }
+  .eco-tour-card .eco-tour-practice { margin-bottom: 8px; }
+  .eco-tour-actions > .eco-tour-primary { min-width: 72px; }
+  .eco-tour-actions button { font-size: 11.5px; }
+  .eco-tour-practice > span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eco-tour-help, .eco-tour-invite, .eco-tour-card, .eco-tour-spotlight { transition: none !important; animation: none !important; }
+}

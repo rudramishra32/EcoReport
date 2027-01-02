@@ -75,6 +75,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  health: () => request<{ status: string; mode?: 'demo' | 'private' }>('/api/health'),
   me: () => request<{ user: User }>('/api/auth/me'),
   signup: async (input: { name: string; email: string; password: string }) => {
     const res = await request<{ user: User; token?: string }>('/api/auth/signup', { method: 'POST', body: JSON.stringify(input) })
