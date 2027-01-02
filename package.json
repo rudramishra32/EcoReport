@@ -14,7 +14,8 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "install:all": "npm install && npm --prefix backend install",
     "test:security": "node --test tests/security.test.js",
-    "test:tour": "node --experimental-strip-types --test src/tour.test.ts"
+    "test:tour": "node --experimental-strip-types --test src/tour.test.ts",
+    "test:logic": "node --experimental-strip-types --test src/community.test.ts src/location.test.ts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
@@ -35,7 +36,8 @@
     "react-dom": "latest",
     "react-leaflet": "^5.0.0",
     "recharts": "^3.10.1",
-    "vite": "latest"
+    "sharp": "0.35.6",
+    "vite": "8.4.6"
   },
   "devDependencies": {
     "@tailwindcss/vite": "latest",

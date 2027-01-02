@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyOptimisticVerification, filterCommunityReports, hasBeforeAfterProof } from './community'
+import { applyOptimisticVerification, filterCommunityReports, hasBeforeAfterProof } from './community.ts'
 import type { Report } from './types'
 
 const baseReports: Report[] = [

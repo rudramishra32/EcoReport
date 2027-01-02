@@ -60,4 +60,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 Never commit the generated secret. Review and rotate previously exposed credentials; do not approve legacy demo identities. Existing administrator passwords must match the configured private password, so use a fresh admin identity or complete an owner-reviewed rotation.
 
-See [environment settings](.env.example). Vercel builds the frontend to `dist/` and serves the API via `api/index.js`. Configure each environment separately; test with disposable synthetic data before any deployment.
+New uploads must be actual decodable JPEG, PNG or WebP files (2 MiB input, 12 megapixels maximum). They are resized to at most 1200 pixels per side and re-encoded as WebP, stripping original EXIF/GPS metadata and trailing bytes. Never upload real personal photos to the demo. Historical private images are not rewritten.
+
+The demo disables device GPS and address lookup; manually pin only a fictional location. Hosted Vercel pages prohibit geolocation via Permissions-Policy. Same-origin mutations require browser request verification, cookies are HTTP-only and SameSite=Lax by default, and CSP limits script, media and network sources. A separate frontend must be explicitly allowed with `FRONTEND_ORIGIN` and reviewed for cross-origin cookies; no wildcard CORS. Rate limits are bounded, process-local abuse controls, not distributed Vercel quotas. Use a shared store and moderation before any real deployment.
+
+See [environment settings](backend/.env.example). Vercel builds the frontend to `dist/` and serves the API via `api/index.js`. Configure each environment separately; test with disposable synthetic data before any deployment.

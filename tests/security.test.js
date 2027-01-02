@@ -115,3 +115,53 @@ test('unavailable private database returns 503, never sample data, through the H
   `], { env: { PATH: process.env.PATH, ...privateEnv }, timeout: 20000 })
   assert.deepEqual(JSON.parse(stdout.trim()), [503, 503, 503])
 })
+
+test('same-origin mutation and cookie CSRF protections; explicit browser security headers', async () => {
+  const foreign = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { Origin: 'https://not-ecoreport.example', 'Content-Type': 'application/json' }, body: '{}' })
+  assert.equal(foreign.status, 403)
+  const same = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, body: '{}' })
+  assert.equal(same.status, 403)
+  const normal = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-Requested-With': 'EcoReport' }, body: '{}' })
+  assert.equal(normal.status, 400)
+  const health = await fetch(base + '/api/health')
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(health.headers.get('x-frame-options'), 'DENY')
+  assert.match(health.headers.get('permissions-policy'), /geolocation=\(\)/)
+})
+
+test('uploads reject spoofed or oversized content; decode and re-encode valid photo', async () => {
+  const sharp = (await import('sharp')).default
+  const { token } = await (await request('/api/auth/signup', { method: 'POST', body: { name: 'Image Tester', email: 'images@example.invalid', password: randomBytes(16).toString('hex') } })).json()
+  const upload = async (blob, filename) => {
+    const body = new FormData()
+    for (const [key, value] of Object.entries({ type: 'Waste', description: 'Synthetic image test report only', location: 'Fictional park', gmaps_url: 'https://www.google.com/maps?q=0,0', severity: 'Low' })) body.append(key, value)
+    body.append('photo', blob, filename)
+    return fetch(base + '/api/reports', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body })
+  }
+  assert.equal((await upload(new Blob(['not an image'], { type: 'image/png' }), 'bad.png')).status, 400)
+  assert.equal((await upload(new Blob([Buffer.alloc(2 * 1024 * 1024 + 1)], { type: 'image/png' }), 'big.png')).status, 400)
+  const jpg = await sharp({ create: { width: 40, height: 40, channels: 3, background: 'green' } }).jpeg().withExif({ IFD0: { Artist: 'Synthetic Test Metadata' } }).toBuffer()
+  assert.equal((await upload(new Blob([jpg], { type: 'image/png' }), 'wrong.png')).status, 400)
+  const response = await upload(new Blob([jpg], { type: 'image/jpeg' }), 'test.jpg')
+  assert.equal(response.status, 201)
+  const { report } = await response.json()
+  assert.match(report.photo_url, /^data:image\/webp;base64,/)
+  const out = await sharp(Buffer.from(report.photo_url.split(',')[1], 'base64')).metadata()
+  assert.equal(out.format, 'webp')
+  assert.equal(out.exif, undefined)
+  assert.equal(out.xmp, undefined)
+})
+
+test('per-process rate limiter caps keys, limits attempts, and expires windows', async () => {
+  const { boundedRateLimit } = await import('../backend/src/request-security.js')
+  let time = 100
+  const limit = boundedRateLimit({ limit: 2, windowMs: 1000, maxKeys: 2, now: () => time })
+  const apply = ip => { let status = 200; const res = { setHeader() {}, status(n) { status = n; return this }, json() {} }; limit({ ip }, res, () => {}); return status }
+  assert.equal(apply('a'), 200)
+  assert.equal(apply('a'), 200)
+  assert.equal(apply('a'), 429)
+  assert.equal(apply('b'), 200)
+  assert.equal(apply('c'), 429)
+  time += 1000
+  assert.equal(apply('c'), 200)
+})

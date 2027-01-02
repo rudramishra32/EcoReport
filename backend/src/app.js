@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, 
 import { fileURLToPath } from 'node:url'
 import bcrypt from 'bcryptjs'
 import express from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { boundedRateLimit, securityHeaders, sanitizePhoto, PhotoError } from './request-security.js'
 import multer from 'multer'
 import pg from 'pg'
 import { loadSecurityConfig } from './security-config.js'
@@ -95,8 +95,8 @@ function parseCookies(header) {
 }
 
 function cookieOptions(req, maxAgeMs) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https'
-  const sameSite = process.env.SESSION_SAME_SITE || (isHttps ? 'none' : 'lax')
+  const isHttps = isVercel || isProduction || req.secure
+  const sameSite = process.env.SESSION_SAME_SITE === 'none' && isHttps ? 'none' : 'lax'
   return {
     httpOnly: true,
     secure: isHttps,
@@ -390,24 +390,17 @@ async function seedEnvMockUsers() {
 
 const app = express()
 app.disable('x-powered-by')
-app.set('trust proxy', 1)
-
-function getAllowedHost(req) {
-  const forwarded = typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'].split(',')[0].trim() : ''
-  return (forwarded || req.headers.host || '').toLowerCase()
-}
+app.set('trust proxy', isVercel || process.env.TRUST_PROXY === '1' ? 1 : false)
+app.use(securityHeaders({ demo: isDemo, production: isProduction }))
 
 function isSameOriginRequest(origin, req) {
-  if (!origin) return true
+  if (!origin) return false
   try {
     const parsed = new URL(origin)
-    const host = getAllowedHost(req)
-    if (host && parsed.host.toLowerCase() === host) return true
-    if (process.env.FRONTEND_ORIGIN) {
-      const configured = new URL(process.env.FRONTEND_ORIGIN)
-      if (parsed.origin === configured.origin) return true
-    }
-    if (!isProduction && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) return true
+    const scheme = isVercel || isProduction ? 'https' : req.protocol
+    if (parsed.origin === new URL(scheme + '://' + req.headers.host).origin) return true
+    if (process.env.FRONTEND_ORIGIN && parsed.origin === new URL(process.env.FRONTEND_ORIGIN).origin) return true
+    if (!isProduction && ['localhost', '127.0.0.1'].includes(parsed.hostname) && ['localhost', '127.0.0.1'].includes(req.hostname) && parsed.protocol === 'http:') return true
     return false
   } catch {
     return false
@@ -426,11 +419,17 @@ app.use((req, res, next) => {
     if (req.method === 'OPTIONS') return res.status(204).end()
     return next()
   }
-  if (req.method === 'OPTIONS') return res.status(403).end()
-  next()
+  return res.status(403).json({ message: 'Cross-origin request blocked.' })
 })
 
-app.use(express.json({ limit: '1mb' }))
+// Reject abusive traffic before parsing bodies, hashing passwords, or connecting to private storage.
+const authLimiter = boundedRateLimit({ limit: 30, windowMs: 15 * 60 * 1000 })
+const mutationLimiter = boundedRateLimit({ limit: 60, windowMs: 5 * 60 * 1000 })
+const apiLimiter = boundedRateLimit({ limit: 300, windowMs: 5 * 60 * 1000 })
+app.use('/api', apiLimiter)
+app.use(['/api/auth/signup', '/api/auth/login'], (req, res, next) => req.method === 'POST' ? authLimiter(req, res, next) : next())
+app.use('/api', (req, res, next) => ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) ? mutationLimiter(req, res, next) : next())
+app.use(express.json({ limit: '64kb' }))
 
 // Parse session cookie or Bearer token on every request (stateless HMAC-signed token survives cold starts)
 app.use((req, _res, next) => {
@@ -477,35 +476,28 @@ app.use(['/api', '/uploads'], async (req, res, next) => {
 app.use('/uploads', (req, res, next) => {
   if (isDemo) return res.status(404).end()
   if (!req.authSession) return res.status(401).end()
+  // Only image names from legacy storage, never arbitrary files or HTML/SVG.
+  if (!/^\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(req.path)) return res.status(404).end()
   next()
-}, express.static(uploadDir, { maxAge: 0, dotfiles: 'deny' }))
+}, express.static(uploadDir, { maxAge: 0, dotfiles: 'deny', index: false, redirect: false }))
 
 // CSRF protection for cookie-authenticated mutations
 app.use('/api', (req, res, next) => {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next()
-  if (req.usedBearerAuth) return next()
   const origin = req.headers.origin
   const customHeader = req.headers['x-requested-with']
   if (origin && !isSameOriginRequest(origin, req)) {
     return res.status(403).json({ message: 'Cross-origin request blocked.' })
   }
-  if (!origin && customHeader !== 'EcoReport' && req.cookies?.[SESSION_COOKIE]) {
+  if (!req.usedBearerAuth && customHeader !== 'EcoReport' && (req.cookies?.[SESSION_COOKIE] || origin)) {
     return res.status(403).json({ message: 'Missing request verification header.' })
   }
   next()
 })
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: false,
-})
-
 const photoUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: isVercel ? 2 * 1024 * 1024 : 5 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 10, fieldSize: 4096, parts: 11 },
   fileFilter: (_req, file, callback) => ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)
     ? callback(null, true)
     : callback(new Error('File type not allowed')),
@@ -675,12 +667,12 @@ app.get('/api/health', async (_req, res) => {
   res.json({ status: 'ok', mode: 'private', database: 'connected' })
 })
 
-app.post('/api/auth/signup', authLimiter, async (req, res) => {
+app.post('/api/auth/signup', async (req, res) => {
   if (!isDemo) return res.status(403).json({ message: 'Private accounts are provisioned by the administrator.' })
   const { name, email, password } = req.body || {}
   const cleanName = typeof name === 'string' ? name.trim() : ''
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
-  if (cleanName.length < 2 || cleanName.length > 100 || !validEmail(cleanEmail) || typeof password !== 'string' || password.length < 8 || password.length > 72) {
+  if (cleanName.length < 2 || cleanName.length > 100 || !validEmail(cleanEmail) || typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
     return res.status(400).json({ message: 'Enter a name, valid email, and password between 8 and 72 characters.' })
   }
   const hasPg = await ensureDbReady()
@@ -708,10 +700,10 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   return res.status(503).json({ message: 'Account registration unavailable.' })
 })
 
-app.post('/api/auth/login', authLimiter, async (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { email, password, role = 'user' } = req.body || {}
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
-  if (!validEmail(cleanEmail) || typeof password !== 'string' || !['user', 'admin'].includes(role)) {
+  if (!validEmail(cleanEmail) || typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 72 || !['user', 'admin'].includes(role)) {
     return res.status(400).json({ message: 'Enter a valid email, password, and account type.' })
   }
   const hasPg = await ensureDbReady()
@@ -879,13 +871,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
   }
   const observedOn = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date().toISOString().slice(0, 10)
   let photoUrl = null
-  if (req.file) {
-    if (req.file.buffer) {
-      photoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
-    } else if (req.file.filename) {
-      photoUrl = `/uploads/${req.file.filename}`
-    }
-  }
+  if (req.file) photoUrl = await sanitizePhoto(req.file)
 
   const hasPg = await ensureDbReady()
   if (!hasPg) {
@@ -952,13 +938,7 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.sing
   }
   const trimmedNote = note.trim()
   let resolutionPhotoUrl = null
-  if (req.file) {
-    if (req.file.buffer) {
-      resolutionPhotoUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
-    } else if (req.file.filename) {
-      resolutionPhotoUrl = `/uploads/${req.file.filename}`
-    }
-  }
+  if (req.file) resolutionPhotoUrl = await sanitizePhoto(req.file)
   const hasPg = await ensureDbReady()
   if (!hasPg) {
     let row = mockReports.find(r => r.report_code === req.params.id)
@@ -1038,9 +1018,12 @@ app.use('/api', (_req, res) => {
 
 app.use((error, _req, res, _next) => {
   if (error instanceof DatabaseUnavailable) return res.status(503).json({ message: 'Private storage is unavailable.' })
-  console.error('EcoReport request failed.')
+  if (error instanceof PhotoError) return res.status(400).json({ message: 'Use a valid JPG, PNG, or WebP photo under 2 MB with reasonable dimensions.' })
+  if (error.type === 'entity.too.large') return res.status(413).json({ message: 'Request is too large.' })
+  if (error.type === 'entity.parse.failed') return res.status(400).json({ message: 'Invalid request body.' })
   if (error instanceof multer.MulterError) return res.status(400).json({ message: error.code === 'LIMIT_FILE_SIZE' ? 'Photo must be smaller than the upload limit.' : 'The photo could not be uploaded.' })
   if (error.message === 'File type not allowed') return res.status(400).json({ message: 'Use a JPG, PNG, or WebP photo.' })
+  console.error('EcoReport request failed.')
   res.status(500).json({ message: 'The server could not complete that request.' })
 })
 

@@ -5,7 +5,7 @@ import {
   isValidCoordinates,
   mapsUrl,
   parseCoordinatesFromGoogleMapsUrl,
-} from './location'
+} from './location.ts'
 
 test('isValidCoordinates validates latitude and longitude ranges', () => {
   assert.equal(isValidCoordinates(19.0596, 72.8295), true)

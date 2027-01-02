@@ -1442,6 +1442,8 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
   onLogin: () => void
   busy: boolean
 }) {
+  const [allowGps, setAllowGps] = useState(false)
+  useEffect(() => { let active = true; api.health().then(result => { if (active) setAllowGps(result.mode === 'private') }).catch(() => {}); return () => { active = false } }, [])
   const [photoName, setPhotoName] = useState('')
   const [location, setLocation] = useState('')
   const [gmapsUrl, setGmapsUrl] = useState('')
@@ -1463,7 +1465,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
     setGmapsUrl(mapsUrl(found))
     setLocationState('found')
     setLocationMessage(statusText || `Exact GPS pinned: ${found.latitude.toFixed(5)}, ${found.longitude.toFixed(5)}`)
-    if (shouldReverseGeocode) {
+    if (shouldReverseGeocode && allowGps) {
       try {
         const address = await reverseGeocode(found)
         const hasSpecificPlace = Object.keys(address.address).some(key => key !== 'country' && key !== 'country_code')
@@ -1480,6 +1482,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
   }
 
   async function detectLocation() {
+    if (!allowGps) return
     setLocationState('detecting')
     setLocationMessage('Detecting your current GPS position…')
     try {
@@ -1584,7 +1587,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
                 <MapPin size={17} />
                 <input name="location" required maxLength={180} placeholder="Street, landmark, neighborhood (e.g. Bandra West, Mumbai)" value={location} onChange={e => setLocation(e.target.value)} />
               </div>
-              <button type="button" className="button button-plain" onClick={lookupArea} disabled={locationState === 'detecting'}>
+              <button type="button" className="button button-plain" onClick={lookupArea} disabled={!allowGps || locationState === 'detecting'}>
                 <Crosshair size={15} /> Find GPS for Area
               </button>
             </div>
@@ -1594,10 +1597,10 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
             <div className="location-capture-top">
               <div>
                 <span className="gps-title"><Compass size={15} /> Exact GPS coordinates</span>
-                <small>Use device GPS, click anywhere on the map to drop a pin, or enter coordinates below.</small>
+                <small>{allowGps ? 'Use device GPS, click anywhere on the map to drop a pin, or enter coordinates below.' : 'Demo: use a fictional location and manually drop a pin or enter coordinates. Device GPS and address lookup are disabled.'}</small>
               </div>
               <div className="gps-actions">
-                <button type="button" className="button button-dark button-small" onClick={detectLocation} disabled={locationState === 'detecting'}>
+                <button type="button" className="button button-dark button-small" onClick={detectLocation} disabled={!allowGps || locationState === 'detecting'}>
                   <Navigation size={14} /> {locationState === 'detecting' ? 'Detecting…' : 'Use Current Location'}
                 </button>
                 {coordinates && (
@@ -1643,7 +1646,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
             </div>
 
             <small className={locationState === 'error' ? 'location-error' : locationState === 'found' ? 'location-success' : ''} role={locationState === 'error' ? 'alert' : 'status'}>
-              {locationMessage || 'Click on the map to drop a GPS pin automatically, or use Current Location.'}
+              {locationMessage || (allowGps ? 'Click on the map to drop a GPS pin automatically, or use Current Location.' : 'For this demo, use a fictional pin such as latitude 0, longitude 0.')}
             </small>
           </div>
 
