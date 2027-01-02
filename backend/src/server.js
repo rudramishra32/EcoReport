@@ -35,8 +35,8 @@ if (!isProd) {
   })
 }
 
-const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`EcoReport server listening at http://0.0.0.0:${port}`)
+const server = app.listen(port, isProd ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log(`EcoReport server listening on port ${port}`)
 })
 
 void ensureDbReady().then(usingPg => {

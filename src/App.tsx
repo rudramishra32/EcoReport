@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, ZoomControl, useMap, useMapEvents } from 'react-leaflet'
 import type { GeoJsonObject } from 'geojson'
+import { csvCell, safeMapLink } from './safe-output'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import 'leaflet/dist/leaflet.css'
 import './map.css'
@@ -1238,7 +1239,7 @@ function AdminDashboard({ reports, stats, users, onNavigate, onOpenReport, onSta
       r.location,
       r.submitter || 'Community member',
       r.created_at,
-    ].map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    ].map(csvCell).join(','))
     const csv = [header.join(','), ...rows].join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -1656,7 +1657,7 @@ function ReportForm({ user, onSubmit, onLogin, busy }: {
               <ExternalLink size={17} />
               <input name="gmaps_url" type="url" required placeholder="Auto-filled from GPS pin, or paste a Google Maps link" value={gmapsUrl} onChange={e => handleGmapsChange(e.target.value)} />
             </div>
-            <small>{gmapsUrl ? <a href={gmapsUrl} target="_blank" rel="noreferrer">Open pinned location in Google Maps</a> : 'Auto-generated when you drop a pin or detect location—or paste any Google Maps link.'}</small>
+            <small>{safeMapLink(gmapsUrl) ? <a href={safeMapLink(gmapsUrl)} target="_blank" rel="noreferrer">Open pinned location in Google Maps</a> : 'Auto-generated when you drop a pin or detect location—or paste any Google Maps link.'}</small>
           </label>
           <div className="form-section-heading field-full"><span className="step-number" aria-hidden="true">03</span><div><h2>Field evidence</h2><p>Add an observation date and optional photo.</p></div></div>
           <label className="field"><span>Date observed</span><input type="date" name="date" defaultValue={new Date().toISOString().slice(0, 10)} /></label>
@@ -2153,7 +2154,7 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
         <button className="modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
         <div className="auth-emblem"><Leaf size={20} /></div>
         <h2 id="auth-title">{mode === 'signup' ? 'Create an account' : mode === 'admin-login' ? 'Administrator sign in' : 'Sign in to EcoReport'}</h2>
-        <p>{mode === 'signup' ? 'Register to submit neighborhood reports and track status updates.' : mode === 'admin-login' ? 'Sign in to manage all submitted reports, record audit notes, and view registered accounts.' : 'Access your submitted reports and track resolution progress.'}</p>
+        <p>{mode === 'signup' ? 'Create a fictional demo account using an example.invalid email to practise reporting.' : mode === 'admin-login' ? 'Sign in to manage all submitted reports, record audit notes, and view registered accounts.' : 'Access your submitted reports and track resolution progress.'}</p>
         {!apiReady && (
           <div className="backend-hint">
             <CircleHelp size={16} />
@@ -2196,7 +2197,7 @@ function AuthModal({ mode, setMode, busy, error, apiReady, onClose, onSubmit }: 
           )}
           <label className="field">
             <span>Email</span>
-            <input name="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} />
+            <input name="email" type="email" autoComplete="email" required placeholder={mode === 'signup' ? 'you@example.invalid' : 'you@example.com'} value={email} onChange={e => setEmail(e.target.value)} />
           </label>
           <label className="field">
             <span>Password</span>
@@ -2338,7 +2339,7 @@ function ReportModal({ report, canModerate, onVerify, onClose, onStatus }: {
               </small>
             </span>
           </div>
-          {report.gmaps_url && <a className="button button-plain button-small" href={report.gmaps_url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open Map</a>}
+          {safeMapLink(report.gmaps_url) && <a className="button button-plain button-small" href={safeMapLink(report.gmaps_url)} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open Map</a>}
         </div>
         <div className="timeline-head">
           <h3>Status timeline</h3>

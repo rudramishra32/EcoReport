@@ -17,11 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run lint && npm run build
       - run: npm run test:security && npm run test:tour && npm run test:logic
-      - name: Runtime dependency audit
-        run: npm audit --omit=dev --audit-level=high && npm --prefix backend audit --omit=dev --audit-level=high
-      - name: Reject tracked environment and private key files
-        run: |
-          if git ls-files | grep -E '(^|/)\.env($|\.(local|production|development|test)(\.local)?$)|\.(pem|key|p12|pfx)$'; then
-            echo 'Review tracked secret-bearing files before deployment.'
-            exit 1
-          fi
+      - name: Dependency audit (including build tooling)
+        run: npm audit --audit-level=high && npm --prefix backend audit --audit-level=high
+      - name: Reject tracked secret files and high-confidence credential formats
+        run: node scripts/check-secrets.mjs

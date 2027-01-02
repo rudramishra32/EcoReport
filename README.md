@@ -37,13 +37,14 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. The default local mode uses only synthetic demo storage, without a database. Create a fictional citizen account; no built-in login credentials are provided.
+Open <http://localhost:3000>. The default local mode uses only synthetic demo storage, without a database. Create a fictional citizen account using an `example.invalid` email; no built-in login credentials are provided.
 
 ```bash
 npm run lint
 npm run build
 npm run test:security
 npm run test:tour
+npm run test:logic
 ```
 
 ## Security boundary
@@ -65,3 +66,11 @@ New uploads must be actual decodable JPEG, PNG or WebP files (2 MiB input, 12 me
 The demo disables device GPS and address lookup; manually pin only a fictional location. Hosted Vercel pages prohibit geolocation via Permissions-Policy. Same-origin mutations require browser request verification, cookies are HTTP-only and SameSite=Lax by default, and CSP limits script, media and network sources. A separate frontend must be explicitly allowed with `FRONTEND_ORIGIN` and reviewed for cross-origin cookies; no wildcard CORS. Rate limits are bounded, process-local abuse controls, not distributed Vercel quotas. Use a shared store and moderation before any real deployment.
 
 See [environment settings](backend/.env.example). Vercel builds the frontend to `dist/` and serves the API via `api/index.js`. Configure each environment separately; test with disposable synthetic data before any deployment.
+
+### Audit notes and remaining boundaries
+
+- New demo accounts require fictional `*.invalid` email addresses. Demo report IDs are randomized across server instances. The temporary account, report, verification, and audit-event store is capped; capacity returns a friendly retry response instead of growing indefinitely. Browser fallback reports and votes are authenticated with a purpose and citizen identity; old temporary fallback cookies will no longer restore after upgrade. Demo accounts and evidence can still disappear after a cold start.
+- Admin CSV exports neutralize spreadsheet formulas and approved map links are validated in both the API and UI. Unsupported remote media URLs are not rendered. Legacy private upload requests require an approved session, a database-referenced file and a valid image; files are re-encoded on response, not rewritten on disk.
+- Private registry reports are intentionally shared among approved private accounts. Ownership identifiers are hidden from other citizens; report status updates and account directory are admin-only. Session cookies remain HttpOnly and mode separated. Sessions are signed and time-limited, but logout clears client credentials rather than revoking all copied tokens across instances. Production use would require centralized session revocation, durable rate limiting, abuse controls and monitored storage.
+- Local development binds loopback by default and no longer accepts arbitrary host names. Hosted Vercel security headers remain in force. Render's optional private bootstrap requires owner-supplied allowed origin and secret; no stale demo credentials or data are injected into the database.
+- Reachable Git history was checked for credential patterns and filenames: older versions contained public fallback signing material and demo credentials which are already removed from current code. Treat any historically reused secrets as exposed; rotate them privately and review cloud environment settings. A repository scan cannot inspect host-side secret values or deleted/unreachable history. Regex screening does not prove absence of every possible secret.

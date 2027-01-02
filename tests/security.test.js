@@ -165,3 +165,34 @@ test('per-process rate limiter caps keys, limits attempts, and expires windows',
   time += 1000
   assert.equal(apply('c'), 200)
 })
+
+test('demo signup accepts fictional addresses only; unsafe link/date/coordinates rejected', async () => {
+  const password = randomBytes(16).toString('hex')
+  assert.equal((await request('/api/auth/signup', { method: 'POST', body: { name: 'Test', email: 'test@example.com', password } })).status, 400)
+  const response = await request('/api/auth/signup', { method: 'POST', body: { name: 'Fictional Citizen', email: 'input@example.invalid', password } })
+  assert.equal(response.status, 201)
+  const { token } = await response.json()
+  const valid = { type: 'Waste', description: 'Synthetic validation sample only.', location: 'Fictional park', gmaps_url: 'https://www.google.com/maps?q=0,0', latitude: 0, longitude: 0 }
+  for (const invalid of [{ gmaps_url: 'https://www.google.com/url?q=bad' }, { gmaps_url: 'javascript:alert(1)' }, { date: '2026-02-30' }, { latitude: false }, { longitude: [] }]) {
+    assert.equal((await request('/api/reports', { method: 'POST', token, body: { ...valid, ...invalid } })).status, 400)
+  }
+  const first = await (await request('/api/reports', { method: 'POST', token, body: valid })).json()
+  const second = await (await request('/api/reports', { method: 'POST', token, body: valid })).json()
+  assert.notEqual(first.report.id, second.report.id)
+})
+
+test('legacy standalone database initializer refuses demo before database actions', async () => {
+  await assert.rejects(run(process.execPath, ['backend/src/init-db.js'], { env: { PATH: process.env.PATH, ECO_MODE: 'demo' }, timeout: 8000 }), error => error.code === 1 && error.stderr.includes('initialization refused'))
+})
+
+test('citizen report vote cookie cannot carry a different citizen identity', async () => {
+  const signUp = async email => await (await request('/api/auth/signup', { method: 'POST', body: { name: 'Synthetic Cookie Tester', email, password: randomBytes(16).toString('hex') } })).json()
+  const a = await signUp('vote-owner@example.invalid')
+  const b = await signUp('vote-reader@example.invalid')
+  const vote = await request('/api/reports/ER-1042/verify', { method: 'POST', token: a.token })
+  assert.equal(vote.status, 200)
+  const cookie = vote.headers.getSetCookie().find(v => v.startsWith('ecoreport.votes=')).split(';')[0]
+  const result = await fetch(base + '/api/reports/ER-1042', { headers: { Authorization: 'Bearer ' + b.token, Cookie: cookie } })
+  assert.equal(result.status, 200)
+  assert.equal((await result.json()).report.verified_by_me, false)
+})

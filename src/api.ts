@@ -20,8 +20,9 @@ export { apiConfigured }
 
 export function mediaUrl(path: string | null | undefined) {
   if (!path) return ''
-  if (/^(https?:|data:)/i.test(path)) return path
-  return `${base}${path.startsWith('/') ? path : `/${path}`}`
+  if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(path)) return path
+  if (/^\/(?:uploads|issues)\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(path)) return `${base}${path}`
+  return ''
 }
 
 export class ApiError extends Error {

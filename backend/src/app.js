@@ -1,6 +1,8 @@
 import 'dotenv/config'
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { lstat, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import bcrypt from 'bcryptjs'
 import express from 'express'
 import { boundedRateLimit, securityHeaders, sanitizePhoto, PhotoError } from './request-security.js'
@@ -16,6 +18,10 @@ const VAULT_COOKIE = 'ecoreport.acct'
 const REPS_COOKIE = 'ecoreport.reps'
 const VOTES_COOKIE = 'ecoreport.votes'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7
+const MAX_DEMO_REPORTS = 150
+const MAX_DEMO_USERS = 500
+const MAX_DEMO_UPDATES = 1000
+const MAX_DEMO_VOTES = 250
 
 const config = loadSecurityConfig()
 const isDemo = config.mode === 'demo'
@@ -50,17 +56,18 @@ function verifyToken(token) {
   }
 }
 
-function encryptVault(accounts) {
+function encryptVault(accounts, purpose) {
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', config.vaultKey, iv)
-  const plaintext = Buffer.from(JSON.stringify(accounts.slice(0, 5)), 'utf8')
+  cipher.setAAD(Buffer.from(purpose, 'utf8'))
+  const plaintext = Buffer.from(JSON.stringify(accounts.slice(0, 20)), 'utf8')
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()])
   const tag = cipher.getAuthTag()
   return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`
 }
 
-function decryptVault(token) {
-  if (!token || typeof token !== 'string') return []
+function decryptVault(token, purpose) {
+  if (!token || typeof token !== 'string' || token.length > 4096) return []
   const parts = token.split('.')
   if (parts.length !== 3) return []
   try {
@@ -68,6 +75,7 @@ function decryptVault(token) {
     const tag = Buffer.from(parts[1], 'base64url')
     const encrypted = Buffer.from(parts[2], 'base64url')
     const decipher = createDecipheriv('aes-256-gcm', config.vaultKey, iv)
+    decipher.setAAD(Buffer.from(purpose, 'utf8'))
     decipher.setAuthTag(tag)
     const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8')
     const parsed = JSON.parse(decrypted)
@@ -78,7 +86,7 @@ function decryptVault(token) {
 }
 
 function parseCookies(header) {
-  const cookies = {}
+  const cookies = Object.create(null)
   if (!header || typeof header !== 'string') return cookies
   for (const part of header.split(';')) {
     const eq = part.indexOf('=')
@@ -323,7 +331,6 @@ const mockUpdates = [
   { id: 'up3', report_code: 'ER-1040', changed_by: 'Field Desk', old_status: null, new_status: 'Pending', note: 'Logged for urban forestry inspection.', created_at: '2026-10-16T07:20:00Z' },
   { id: 'up4', report_code: 'ER-1040', changed_by: 'EcoReport Admin', old_status: 'Pending', new_status: 'Resolved', note: 'Saplings stabilized, protective tree guards installed, and after-care photo attached.', created_at: '2026-10-18T15:00:00Z' },
 ]
-let mockReportCounter = 1043
 
 let mockSeedPromise = null
 async function seedEnvMockUsers() {
@@ -473,13 +480,25 @@ app.use(['/api', '/uploads'], async (req, res, next) => {
 })
 
 // Preserve prior private upload references, never serve the private directory in demo mode.
-app.use('/uploads', (req, res, next) => {
+app.get('/uploads/:filename', async (req, res) => {
   if (isDemo) return res.status(404).end()
   if (!req.authSession) return res.status(401).end()
-  // Only image names from legacy storage, never arbitrary files or HTML/SVG.
-  if (!/^\/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(req.path)) return res.status(404).end()
-  next()
-}, express.static(uploadDir, { maxAge: 0, dotfiles: 'deny', index: false, redirect: false }))
+  const name = req.params.filename
+  if (!/^[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(name)) return res.status(404).end()
+  const reference = '/uploads/' + name
+  const { rows } = await pool.query('SELECT 1 FROM reports WHERE photo_url = $1 OR resolution_photo_url = $1 LIMIT 1', [reference])
+  if (!rows.length) return res.status(404).end()
+  try {
+    const filename = path.join(uploadDir, name)
+    const stat = await lstat(filename)
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return res.status(404).end()
+    const ext = path.extname(name).toLowerCase()
+    const mimetype = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+    const data = await sanitizePhoto({ buffer: await readFile(filename), mimetype })
+    return res.type('image/webp').send(Buffer.from(data.split(',')[1], 'base64'))
+  } catch { return res.status(404).end() }
+})
+app.use('/uploads', (_req, res) => res.status(404).end())
 
 // CSRF protection for cookie-authenticated mutations
 app.use('/api', (req, res, next) => {
@@ -511,16 +530,18 @@ const validStatuses = new Set(['Pending', 'In Progress', 'Resolved'])
 
 function isGoogleMapsUrl(value) {
   try {
+    if (typeof value !== 'string' || value.length > 2048) return false
     const url = new URL(value)
-    return url.protocol === 'https:' && (url.hostname === 'google.com' || url.hostname === 'maps.google.com' || url.hostname.endsWith('.google.com') || url.hostname === 'goo.gl' || url.hostname.endsWith('.goo.gl'))
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && (((url.hostname === 'google.com' || url.hostname === 'www.google.com') && /^\/maps(?:\/|$)/.test(url.pathname)) || url.hostname === 'maps.google.com' || url.hostname === 'maps.app.goo.gl' || (url.hostname === 'goo.gl' && /^\/maps(?:\/|$)/.test(url.pathname)))
   } catch { return false }
 }
 
 function getCookieReports(req) {
-  return decryptVault(req.cookies?.[REPS_COOKIE]).filter(r => r && r.report_code)
+  return req.authSession ? decryptVault(req.cookies?.[REPS_COOKIE], 'reports:' + req.authSession.userId).filter(r => r && r.report_code && r.user_id === req.authSession.userId) : []
 }
 
 function saveCookieReport(req, res, row) {
+  if (row.user_id !== req.authSession?.userId) return
   const compact = {
     ...row,
     photo_url: row.photo_url && row.photo_url.startsWith('data:') ? null : row.photo_url,
@@ -528,17 +549,20 @@ function saveCookieReport(req, res, row) {
   }
   const existing = getCookieReports(req).filter(r => r.report_code !== row.report_code)
   existing.unshift(compact)
-  res.cookie(REPS_COOKIE, encryptVault(existing), cookieOptions(req, 1000 * 60 * 60 * 24 * 14))
+  if (Array.isArray(compact.verifications)) compact.verifications = compact.verifications.slice(0, 10)
+  const limited = existing.slice(0, 3)
+  while (limited.length && Buffer.byteLength(JSON.stringify(limited)) > 2400) limited.pop()
+  res.cookie(REPS_COOKIE, encryptVault(limited, 'reports:' + req.authSession.userId), cookieOptions(req, 1000 * 60 * 60 * 24 * 14))
 }
 
 function getCookieVotePairs(req) {
-  return decryptVault(req.cookies?.[VOTES_COOKIE]).filter(v => Array.isArray(v) && typeof v[0] === 'string')
+  return req.authSession ? decryptVault(req.cookies?.[VOTES_COOKIE], 'votes:' + req.authSession.userId).filter(v => Array.isArray(v) && typeof v[0] === 'string') : []
 }
 
 function saveCookieVote(req, res, reportCode, verified) {
   const existing = getCookieVotePairs(req).filter(v => v[0] !== reportCode)
   existing.unshift([reportCode, verified ? 1 : 0])
-  res.cookie(VOTES_COOKIE, encryptVault(existing.slice(0, 20)), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
+  res.cookie(VOTES_COOKIE, encryptVault(existing.slice(0, 20), 'votes:' + req.authSession.userId), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
 }
 
 function mergedMockReports(req) {
@@ -591,7 +615,7 @@ function setSessionCookie(req, res, user) {
 
 function saveVaultAccount(req, res, userRow) {
   if (!isDemo || userRow.role !== 'user') return
-  const existing = decryptVault(req.cookies?.[VAULT_COOKIE]).filter(u => u.email !== userRow.email)
+  const existing = decryptVault(req.cookies?.[VAULT_COOKIE], 'accounts').filter(u => u.email !== userRow.email)
   existing.unshift({
     id: userRow.id,
     name: userRow.name,
@@ -600,7 +624,7 @@ function saveVaultAccount(req, res, userRow) {
     role: userRow.role,
     created_at: userRow.created_at,
   })
-  res.cookie(VAULT_COOKIE, encryptVault(existing), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
+  res.cookie(VAULT_COOKIE, encryptVault(existing.slice(0, 5), 'accounts'), cookieOptions(req, 1000 * 60 * 60 * 24 * 30))
 }
 
 function requireUser(req, res, next) {
@@ -631,6 +655,7 @@ async function requireAdmin(req, res, next) {
 }
 function parseNullableNumber(value) {
   if (value === undefined || value === null || value === '') return null
+  if ((typeof value !== 'string' && typeof value !== 'number') || (typeof value === 'string' && !value.trim())) return NaN
   const n = Number(value)
   return Number.isFinite(n) ? n : NaN
 }
@@ -672,14 +697,15 @@ app.post('/api/auth/signup', async (req, res) => {
   const { name, email, password } = req.body || {}
   const cleanName = typeof name === 'string' ? name.trim() : ''
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : ''
-  if (cleanName.length < 2 || cleanName.length > 100 || !validEmail(cleanEmail) || typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
-    return res.status(400).json({ message: 'Enter a name, valid email, and password between 8 and 72 characters.' })
+  if (cleanName.length < 2 || cleanName.length > 100 || !validEmail(cleanEmail) || !cleanEmail.endsWith('.invalid') || typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+    return res.status(400).json({ message: 'For the public demo, use a fictional name, an example.invalid email, and a password between 8 and 72 UTF-8 bytes.' })
   }
   const hasPg = await ensureDbReady()
   const passwordHash = await bcrypt.hash(password, 10)
 
   if (!hasPg) {
-    const vaultUsers = decryptVault(req.cookies?.[VAULT_COOKIE])
+    if (mockUsers.length >= MAX_DEMO_USERS) return res.status(503).json({ message: 'Demo capacity reached. Please try again later.' })
+    const vaultUsers = decryptVault(req.cookies?.[VAULT_COOKIE], 'accounts')
     if (mockUsers.some(u => u.email === cleanEmail) || vaultUsers.some(u => u.email === cleanEmail)) {
       return res.status(409).json({ message: 'An account with this email already exists.' })
     }
@@ -713,11 +739,11 @@ app.post('/api/auth/login', async (req, res) => {
     await seedEnvMockUsers()
     userRow = mockUsers.find(u => u.email === cleanEmail && u.password_hash)
     if (!userRow) {
-      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === cleanEmail && u.password_hash && u.role === 'user' && u.email !== config.admin?.email)
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE], 'accounts').find(u => u.email === cleanEmail && u.password_hash && u.role === 'user' && u.email !== config.admin?.email)
       if (vaultUser) {
         const idx = mockUsers.findIndex(u => u.email === cleanEmail)
         if (idx >= 0) mockUsers[idx] = vaultUser
-        else mockUsers.push(vaultUser)
+        else if (mockUsers.length < MAX_DEMO_USERS) mockUsers.push(vaultUser)
         userRow = vaultUser
       }
     }
@@ -755,8 +781,8 @@ app.get('/api/auth/me', async (req, res) => {
       created_at: req.authSession.created_at,
     }
     if (!mockUsers.some(u => u.id === user.id)) {
-      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE]).find(u => u.email === user.email && u.password_hash && u.role === 'user' && u.id === user.id)
-      mockUsers.push(vaultUser || { ...user, password_hash: '' })
+      const vaultUser = decryptVault(req.cookies?.[VAULT_COOKIE], 'accounts').find(u => u.email === user.email && u.password_hash && u.role === 'user' && u.id === user.id)
+      if (mockUsers.length < MAX_DEMO_USERS) mockUsers.push(vaultUser || { ...user, password_hash: '' })
     }
     return res.json({ user: publicUser(user) })
   }
@@ -813,12 +839,13 @@ app.post('/api/reports/:id/verify', requireUser, async (req, res) => {
     let row = mockReports.find(r => r.report_code === req.params.id)
     if (!row) {
       row = getCookieReports(req).find(r => r.report_code === req.params.id)
-      if (row) mockReports.unshift(row)
+      if (row && mockReports.length < MAX_DEMO_REPORTS) mockReports.unshift(row)
     }
     if (!row) return res.status(404).json({ message: 'Report not found.' })
     const current = mockRowWithVotes(row, req)
     const nextVerified = !current.verified_by_me
     const votes = new Set(Array.isArray(row.verifications) ? row.verifications : [])
+    if (nextVerified && votes.size >= MAX_DEMO_VOTES) return res.status(503).json({ message: 'Demo verification capacity reached.' })
     if (nextVerified) votes.add(userId)
     else votes.delete(userId)
     row.verifications = Array.from(votes)
@@ -863,6 +890,7 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
   const { type, description, location, gmaps_url: gmapsUrl, severity = 'Medium', date } = req.body || {}
   const latitude = parseNullableNumber(req.body?.latitude)
   const longitude = parseNullableNumber(req.body?.longitude)
+  if (req.body?.date !== undefined && req.body.date !== '' && (typeof req.body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(req.body.date) || !Number.isFinite(Date.parse(req.body.date)) || new Date(req.body.date).toISOString().slice(0, 10) !== req.body.date)) return res.status(400).json({ message: 'Enter a valid observation date.' })
   if (!validReportTypes.has(type) || typeof description !== 'string' || description.trim().length < 12 || description.length > 1000 || typeof location !== 'string' || !location.trim() || location.trim().length > 180 || !isGoogleMapsUrl(gmapsUrl) || !validSeverities.has(severity)) {
     return res.status(400).json({ message: 'Choose an issue type, describe it, and provide a valid Google Maps link.' })
   }
@@ -875,9 +903,10 @@ app.post('/api/reports', requireUser, photoUpload.single('photo'), async (req, r
 
   const hasPg = await ensureDbReady()
   if (!hasPg) {
+    if (mockReports.length >= MAX_DEMO_REPORTS || mockUpdates.length >= MAX_DEMO_UPDATES) return res.status(503).json({ message: 'Demo capacity reached. Please try again later.' })
     const submitter = req.authSession.name || mockUsers.find(u => u.id === req.authSession.userId)?.name || 'Community member'
     const now = new Date().toISOString()
-    const reportCode = `ER-${mockReportCounter++}`
+    const reportCode = 'ER-' + randomUUID().slice(0, 13)
     const row = {
       id: randomUUID(),
       report_code: reportCode,
@@ -944,11 +973,12 @@ app.patch('/api/reports/:id/status', requireUser, requireAdmin, photoUpload.sing
     let row = mockReports.find(r => r.report_code === req.params.id)
     if (!row) {
       row = getCookieReports(req).find(r => r.report_code === req.params.id)
-      if (row) mockReports.unshift(row)
+      if (row && mockReports.length < MAX_DEMO_REPORTS) mockReports.unshift(row)
     }
     if (!row) return res.status(404).json({ message: 'Report not found.' })
-    if (resolutionPhotoUrl) row.resolution_photo_url = resolutionPhotoUrl
     if (row.status !== status || trimmedNote || resolutionPhotoUrl) {
+      if (mockUpdates.length >= MAX_DEMO_UPDATES) return res.status(503).json({ message: 'Demo capacity reached. Please try again later.' })
+      if (resolutionPhotoUrl) row.resolution_photo_url = resolutionPhotoUrl
       const oldStatus = row.status
       row.status = status
       row.updated_at = new Date().toISOString()

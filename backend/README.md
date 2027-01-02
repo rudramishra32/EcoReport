@@ -1,26 +1,7 @@
-# EcoReport API (Express + PostgreSQL)
+# EcoReport API
 
-The API uses PostgreSQL for accounts, reports, status history, and persistent login sessions. Passwords are hashed. The browser talks to this API; it never connects to PostgreSQL directly.
+Run a local synthetic demo with `npm install` and `npm run dev` from the repository root. No PostgreSQL or default accounts are required. Create a fictional citizen account with an `example.invalid` address. Demo data is disposable; never upload personal evidence.
 
-## One-time local setup
+For a private PostgreSQL deployment, explicitly configure `ECO_MODE=private`, `DATABASE_URL`, a randomly generated 64-hex-character `SESSION_SECRET`, a new private administrator identity and a strong password (16–72 UTF-8 bytes), and `PRIVATE_USER_EMAILS` for pre-provisioned citizens. Use a dedicated least-privilege database role and TLS with certificate validation; never commit credentials. The optional database initializer delegates to the same validated non-overwriting private server bootstrap and will not seed demo information or reset existing accounts. A misconfigured or unavailable database fails closed.
 
-1. In pgAdmin, create a database named `ecoreport` if you have not already.
-2. Copy `backend/.env.example` to `backend/.env`.
-3. Replace `YOUR_POSTGRES_PASSWORD` with the password you chose when installing PostgreSQL. Set `SESSION_SECRET` to a random string of at least 32 characters. Do not send either secret in chat or commit `.env`.
-4. In Cursor terminal, run `cd backend`, `npm install`, and `npm run db:init`.
-5. Start the API with `npm run dev`. Check `http://localhost:4000/api/health`; it should return `{ "status": "ok", "database": "connected" }`.
-6. In a second Cursor terminal at the project root, run `npm run dev`. The root `.env` points the frontend to the API at `http://localhost:4000`.
-
-The API uses a signed, HTTP-only session cookie and allows the local Vite origin configured by `FRONTEND_ORIGIN`. In development, it also allows localhost and 127.0.0.1 origins on alternate ports in case Vite selects a port other than 5173. In deployment, use HTTPS and configure the frontend origin and secure cookie settings for your host.
-
-## Roles
-
-Signup creates regular users. To enable report status controls for a trusted moderator during local development, run this in pgAdmin after registering that user:
-
-```sql
-UPDATE users SET role = 'moderator' WHERE email = 'your-test-email@example.com';
-```
-
-## Photo storage
-
-During local development, uploaded JPG/PNG/WebP photos (up to 5 MB) are stored in `backend/uploads/`. This local folder is ignored by Git. A deployed app should use durable object storage instead of its temporary filesystem.
+All private report access is limited to approved accounts; the shared registry is intentionally readable by approved citizens, while moderation and the account directory are administrator-only. Password hashes are never returned. New images are decoded/re-encoded and prior upload files are served only if referenced and valid; public demo cannot access private uploads. Same-origin browser requests are supported by default. A separate frontend requires a precise `FRONTEND_ORIGIN` and cookie/CSP review. Set `TRUST_PROXY=1` only behind a trusted single reverse-proxy hop. See the project's root README for current limits and tests.
